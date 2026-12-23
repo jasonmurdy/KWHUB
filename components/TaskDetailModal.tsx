@@ -396,7 +396,7 @@ const TaskDetailModal: React.FC = () => {
     
     const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
     const [newComment, setNewComment] = useState('');
-    const [activeTab, setActiveTab] = useState<'content' | 'activity' | 'files' | 'financials' | 'contacts'>('content');
+    const [activeTab, setActiveTab] = useState<'content' | 'details' | 'activity' | 'files' | 'financials' | 'contacts'>('content');
     const [isAssignPickerOpen, setIsAssignPickerOpen] = useState(false);
     const [selectedAssigneeId, setSelectedAssigneeId] = useState<string>('');
     
@@ -553,61 +553,85 @@ const TaskDetailModal: React.FC = () => {
 
     return (
         <div className="fixed inset-0 z-[150] flex justify-start pointer-events-none">
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-black/40 backdrop-blur-sm pointer-events-auto" onClick={closeTaskDetail} />
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-black/45 backdrop-blur-xs pointer-events-auto" onClick={closeTaskDetail} />
             <motion.div
-                initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }} transition={{ type: 'spring', damping: 35, stiffness: 350 }}
-                className="relative w-full max-w-6xl h-full bg-main shadow-2xl rounded-r-[3rem] border-r border-outline/20 flex flex-col overflow-hidden pointer-events-auto"
+                initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }} transition={{ type: 'spring', damping: 35, stiffness: 360 }}
+                className="relative w-full max-w-6xl h-[100dvh] bg-main shadow-2xl rounded-none lg:rounded-r-[2rem] lg:border-r border-outline/20 flex flex-col overflow-hidden pointer-events-auto safe-area-top safe-area-bottom"
             >
-                {/* Unified Header */}
-                <div className="p-8 pb-6 bg-surface border-b border-outline/20 shadow-sm shrink-0">
-                    <div className="flex items-start justify-between mb-8 px-2">
-                        <div className="flex items-start gap-6 min-w-0">
-                            <div className="w-16 h-16 rounded-3xl bg-primary shadow-md flex items-center justify-center text-on-primary flex-shrink-0">
-                                <FolderKanbanIcon className="h-8 w-8" />
+                {/* Compact Mobile-First Header */}
+                <div className="px-4 pt-4 pb-0 sm:px-6 sm:pt-6 bg-surface border-b border-outline/20 shadow-sm shrink-0">
+                    <div className="flex items-start justify-between gap-3 mb-3 sm:mb-5">
+                        <div className="flex items-start gap-3 sm:gap-5 min-w-0 flex-1">
+                            <div className="hidden sm:flex w-12 h-12 rounded-2xl bg-primary shadow-m3-sm items-center justify-center text-on-primary flex-shrink-0">
+                                <FolderKanbanIcon className="h-6 w-6" />
                             </div>
                             <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-3 mb-2">
-                                    <div className="px-3 py-1 rounded-full bg-primary/10 text-primary text-[10px] font-black uppercase tracking-widest border border-primary/30">{taskProject?.name || 'Knowledge Hub'}</div>
-                                    <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-variant border border-outline/20 text-[10px] font-black uppercase tracking-widest text-on-surface">
-                                        <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: currentStatus?.color || '#ccc' }} />
+                                <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                                    <span className="px-2.5 py-0.5 rounded-full bg-primary/10 text-primary text-[11px] font-semibold border border-primary/20">{taskProject?.name || 'Workspace'}</span>
+                                    <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-variant border border-outline/25 text-[11px] font-semibold text-on-surface">
+                                        <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: currentStatus?.color || '#ccc' }} />
                                         {currentStatus?.name}
-                                    </div>
+                                    </span>
                                 </div>
-                                <EditableTextField taskId={viewingTask.id} field="title" initialValue={viewingTask.title} Tag="h2" className="text-3xl font-black text-on-surface tracking-tight uppercase leading-none" />
+                                <EditableTextField taskId={viewingTask.id} field="title" initialValue={viewingTask.title} Tag="h2" className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-on-surface tracking-tight leading-snug" />
                             </div>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                             <select 
-                                className="bg-surface-variant/50 text-on-surface-variant rounded-[1.5rem] p-4 text-xs font-black uppercase tracking-widest border border-outline/20 focus:ring-2 ring-primary/20"
+                                className="hidden md:block bg-surface-variant text-on-surface rounded-xl px-3 py-2 text-xs font-semibold border border-outline/25 focus:ring-2 ring-primary/20"
                                 onChange={(e) => setSelectedAssigneeId(e.target.value)}
                                 value={selectedAssigneeId}
                             >
                                 <option value="">All Assignees</option>
                                 {teamMembers.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                             </select>
-                            <button onClick={handleShare} className="p-4 bg-surface-variant/50 hover:bg-primary/10 text-on-surface-variant hover:text-primary rounded-[1.5rem] transition-all border border-outline/20 shadow-sm">
-                                <LinkIcon className="h-6 w-6" />
+                            <button onClick={handleShare} className="w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center bg-surface-variant hover:bg-primary/12 text-on-surface-variant hover:text-primary rounded-xl transition-colors border border-outline/25" aria-label="Copy public checklist link" title="Copy public checklist link">
+                                <LinkIcon className="h-5 w-5" />
                             </button>
-                            <button onClick={closeTaskDetail} className="p-4 bg-surface-variant/50 hover:bg-danger/10 text-on-surface-variant hover:text-danger rounded-[1.5rem] transition-all border border-outline/20 shadow-sm">
-                                <XIcon className="h-6 w-6" />
+                            <button onClick={closeTaskDetail} className="w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center bg-surface-variant hover:bg-danger/12 text-on-surface-variant hover:text-danger rounded-xl transition-colors border border-outline/25" aria-label="Close task details">
+                                <XIcon className="h-5 w-5" />
                             </button>
                         </div>
                     </div>
 
-                    {/* Elite Tabs */}
-                    <div className="flex gap-1 overflow-x-auto no-scrollbar px-2">
+                    {/* Mobile/Tablet Quick Stage + Priority Controls (replaces hidden lg:flex sidebar!) */}
+                    <div className="flex lg:hidden items-center gap-2 mb-3">
+                        <div className="relative flex-1">
+                            <span className="w-2 h-2 rounded-full absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ backgroundColor: currentStatus?.color || '#6366f1' }} />
+                            <select
+                                aria-label="Pipeline status"
+                                value={viewingTask.status}
+                                onChange={e => updateTask(viewingTask.id, { status: e.target.value })}
+                                className="w-full h-10 pl-7 pr-3 rounded-xl bg-surface-variant border border-outline/30 text-sm font-semibold text-on-surface focus:outline-none focus:ring-2 ring-primary/25"
+                            >
+                                {(taskProject?.workflow || []).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                            </select>
+                        </div>
+                        <select
+                            aria-label="Priority"
+                            value={viewingTask.priority}
+                            onChange={e => updateTask(viewingTask.id, { priority: e.target.value as TaskPriority })}
+                            className="h-10 px-3 rounded-xl bg-surface-variant border border-outline/30 text-sm font-semibold text-on-surface focus:outline-none focus:ring-2 ring-primary/25"
+                        >
+                            {Object.values(TaskPriority).map(p => <option key={p} value={p}>{p}</option>)}
+                        </select>
+                    </div>
+
+                    {/* Responsive Scrollable Tabs */}
+                    <div className="flex gap-1 overflow-x-auto no-scrollbar -mx-1 px-1">
                         {[
-                            { id: 'content', label: 'Brief', icon: <ClipboardCheckIcon className="w-4 h-4" /> },
-                            { id: 'activity', label: 'Timeline', icon: <HistoryIcon className="w-4 h-4" /> },
-                            { id: 'files', label: 'Vault', icon: <PaperclipIcon className="w-4 h-4" /> },
-                            { id: 'financials', label: 'Finance', icon: <DollarSignIcon className="w-4 h-4" /> },
-                            { id: 'contacts', label: 'People', icon: <UsersIcon className="w-4 h-4" /> },
+                            { id: 'content', label: 'Brief', icon: <ClipboardCheckIcon className="w-4 h-4" />, mobileOnly: false },
+                            { id: 'details', label: 'Details', icon: <CalendarClockIcon className="w-4 h-4" />, mobileOnly: true },
+                            { id: 'activity', label: 'Timeline', icon: <HistoryIcon className="w-4 h-4" />, mobileOnly: false },
+                            { id: 'files', label: 'Vault', icon: <PaperclipIcon className="w-4 h-4" />, mobileOnly: false },
+                            { id: 'financials', label: 'Finance', icon: <DollarSignIcon className="w-4 h-4" />, mobileOnly: false },
+                            { id: 'contacts', label: 'People', icon: <UsersIcon className="w-4 h-4" />, mobileOnly: false },
                         ].map(tab => (
                             <button 
                                 key={tab.id} 
-                                onClick={() => setActiveTab(tab.id as 'content' | 'activity' | 'files' | 'financials' | 'contacts')} 
-                                className={`px-8 py-4 flex items-center gap-2.5 text-[11px] font-black uppercase tracking-widest rounded-t-2xl transition-all border-b-4 whitespace-nowrap
-                                    ${activeTab === tab.id ? 'bg-surface text-primary border-primary shadow-sm' : 'border-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface/50'}`}
+                                onClick={() => setActiveTab(tab.id as 'content' | 'details' | 'activity' | 'files' | 'financials' | 'contacts')} 
+                                className={`${tab.mobileOnly ? 'lg:hidden' : ''} px-3.5 sm:px-5 py-2.5 sm:py-3 flex items-center gap-1.5 text-xs font-semibold rounded-t-xl transition-colors border-b-2 whitespace-nowrap min-h-[42px]
+                                    ${activeTab === tab.id ? 'text-primary border-primary bg-primary/[0.04]' : 'border-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-variant/40'}`}
                             >
                                 {tab.icon} {tab.label}
                             </button>
@@ -616,18 +640,18 @@ const TaskDetailModal: React.FC = () => {
                 </div>
 
                 <div className="flex-1 flex overflow-hidden">
-                    <div className="flex-1 overflow-y-auto custom-scrollbar p-10 space-y-12 bg-surface/20">
+                    <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-8 space-y-6 sm:space-y-10 bg-surface/20">
                         <AnimatePresence mode="wait">
                             {activeTab === 'content' && (
-                                <motion.div key="content" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} className="space-y-12 max-w-4xl mx-auto">
+                                <motion.div key="content" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} className="space-y-6 sm:space-y-10 max-w-4xl mx-auto">
                                     <SectionContainer 
                                         title="Strategic Overview" 
                                         icon={<FileTextIcon className="w-4 h-4" />}
                                         isCollapsed={collapsedSections.overview}
                                         onToggle={() => toggleCollapse('overview')}
                                     >
-                                        <div className="bg-surface p-8 rounded-[2.5rem] border border-outline/20 shadow-md">
-                                            <EditableTextField taskId={viewingTask.id} field="description" initialValue={viewingTask.description} Tag="p" className="text-base font-medium leading-relaxed text-on-surface" placeholder="Define the primary mission..." />
+                                        <div className="bg-surface p-4 sm:p-6 rounded-2xl sm:rounded-3xl border border-outline/25 shadow-m3-sm">
+                                            <EditableTextField taskId={viewingTask.id} field="description" initialValue={viewingTask.description} Tag="p" className="text-sm sm:text-base font-normal leading-relaxed text-on-surface" placeholder="Add notes, instructions, or context..." />
                                         </div>
                                     </SectionContainer>
                                     {taskProject?.customFields && taskProject.customFields.length > 0 && (
@@ -1036,6 +1060,90 @@ const TaskDetailModal: React.FC = () => {
                                             )}
                                         </div>
                                     </section>
+                                </motion.div>
+                            )}
+
+                            {activeTab === 'details' && (
+                                <motion.div key="details" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} className="space-y-5 max-w-2xl mx-auto lg:hidden">
+                                    {/* Assignees Picker */}
+                                    <div className="bg-surface rounded-2xl border border-outline/25 p-4 space-y-3">
+                                        <div className="flex items-center justify-between">
+                                            <h3 className="text-xs font-bold uppercase tracking-wider text-on-surface-variant">Assignees</h3>
+                                            <button
+                                                onClick={() => requestReview(viewingTask.id)}
+                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-semibold shadow-m3-sm"
+                                            >
+                                                <ClipboardCheckIcon className="w-3.5 h-3.5" /> Request Review
+                                            </button>
+                                        </div>
+                                        <div className="flex flex-wrap gap-2">
+                                            {projectMembers.map(m => {
+                                                const assigned = viewingTask.assigneeIds?.includes(m.id);
+                                                return (
+                                                    <button
+                                                        key={m.id}
+                                                        onClick={() => {
+                                                            const cur = viewingTask.assigneeIds || [];
+                                                            updateTask(viewingTask.id, { assigneeIds: cur.includes(m.id) ? cur.filter(id => id !== m.id) : [...cur, m.id] });
+                                                        }}
+                                                        className={`flex items-center gap-2 py-1.5 pl-1.5 pr-3 rounded-full border text-xs font-semibold transition-colors min-h-[38px] ${
+                                                            assigned ? 'bg-primary border-primary text-on-primary' : 'bg-surface-variant border-outline/30 text-on-surface'
+                                                        }`}
+                                                    >
+                                                        <img src={m.avatarUrl} alt={m.name} className="w-6 h-6 rounded-full object-cover" />
+                                                        <span>{m.name.split(' ')[0]}</span>
+                                                    </button>
+                                                );
+                                            })}
+                                            {projectMembers.length === 0 && (
+                                                <p className="text-xs text-on-surface-variant">No team members in this board.</p>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Dates & Schedule */}
+                                    <div className="bg-surface rounded-2xl border border-outline/25 p-4 space-y-3">
+                                        <h3 className="text-xs font-bold uppercase tracking-wider text-on-surface-variant">Schedule &amp; Recurrence</h3>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <label className="flex flex-col gap-1">
+                                                <span className="text-xs font-semibold text-on-surface-variant">Start Date</span>
+                                                <input type="date" value={toInputDateString(viewingTask.startDate)} onChange={e => updateTask(viewingTask.id, { startDate: e.target.value ? new Date(e.target.value) : undefined })} className="h-11 px-3 rounded-xl bg-surface-variant border border-outline/30 text-sm font-medium text-on-surface" />
+                                            </label>
+                                            <label className="flex flex-col gap-1">
+                                                <span className="text-xs font-semibold text-on-surface-variant">Due Date</span>
+                                                <input type="date" value={toInputDateString(viewingTask.dueDate)} onChange={e => updateTask(viewingTask.id, { dueDate: e.target.value ? new Date(e.target.value) : undefined })} className="h-11 px-3 rounded-xl bg-surface-variant border border-outline/30 text-sm font-medium text-on-surface" />
+                                            </label>
+                                            <label className="flex flex-col gap-1">
+                                                <span className="text-xs font-semibold text-on-surface-variant">Target Date</span>
+                                                <input type="date" value={toInputDateString(viewingTask.targetDate)} onChange={e => updateTask(viewingTask.id, { targetDate: e.target.value ? new Date(e.target.value) : undefined })} className="h-11 px-3 rounded-xl bg-surface-variant border border-outline/30 text-sm font-medium text-on-surface" />
+                                            </label>
+                                            <label className="flex flex-col gap-1">
+                                                <span className="text-xs font-semibold text-on-surface-variant">Event Date</span>
+                                                <input type="date" value={toInputDateString(viewingTask.eventDate)} onChange={e => updateTask(viewingTask.id, { eventDate: e.target.value ? new Date(e.target.value) : undefined })} className="h-11 px-3 rounded-xl bg-surface-variant border border-outline/30 text-sm font-medium text-on-surface" />
+                                            </label>
+                                            <label className="flex flex-col gap-1 sm:col-span-2">
+                                                <span className="text-xs font-semibold text-on-surface-variant">Repeating</span>
+                                                <select
+                                                    value={viewingTask.recurrence || 'none'}
+                                                    onChange={e => updateTask(viewingTask.id, { recurrence: e.target.value as Task['recurrence'] })}
+                                                    className="h-11 px-3 rounded-xl bg-surface-variant border border-outline/30 text-sm font-medium text-on-surface"
+                                                >
+                                                    <option value="none">Does not repeat</option>
+                                                    <option value="daily">Daily</option>
+                                                    <option value="weekly">Weekly</option>
+                                                    <option value="monthly">Monthly</option>
+                                                </select>
+                                            </label>
+                                        </div>
+                                        {viewingTask.recurrence && viewingTask.recurrence !== 'none' && (
+                                            <button
+                                                onClick={() => recurTask(viewingTask.id)}
+                                                className="w-full h-10 rounded-xl bg-primary/12 text-primary text-xs font-semibold hover:bg-primary/20 transition-colors"
+                                            >
+                                                Create Next Occurrence Now
+                                            </button>
+                                        )}
+                                    </div>
                                 </motion.div>
                             )}
                         </AnimatePresence>

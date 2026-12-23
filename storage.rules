@@ -1,32 +1,47 @@
-
 rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    // Avatars: Users can only write their own avatar. Anyone can read avatars.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isUnderSizeLimit(maxBytes) {
+      return request.resource != null && request.resource.size < maxBytes;
+    }
+
+    // Avatars: Image-only, max 5 MB, users may only write their own avatar.
     match /avatars/{userId}/{fileName} {
-      allow read;
-      allow write: if request.auth != null && request.auth.uid == userId;
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() &&
+                   request.auth.uid == userId &&
+                   isUnderSizeLimit(5 * 1024 * 1024) &&
+                   request.resource.contentType.matches('image/.*');
+      allow delete: if isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Task Attachments: Any authenticated user can read or write attachments.
-    // For more granular security, you could link this to project membership via Firestore.
+    // Task Attachments: Authenticated users only, capped at 15 MB per file.
+    // Tip: For large assets, link via Google Drive to keep Firebase Storage egress free.
     match /task_attachments/{taskId}/{fileName} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null;
-    }
-    
-    // Team Files: Any authenticated user can read or write team files.
-    match /team_files/{teamId}/{fileName} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null;
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && isUnderSizeLimit(15 * 1024 * 1024);
+      allow delete: if isAuthenticated();
     }
 
-    // Compliance Documents: Users can only write/delete their own documents. Anyone can read.
+    // Team Files: Authenticated users only, capped at 15 MB per file.
+    match /team_files/{teamId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && isUnderSizeLimit(15 * 1024 * 1024);
+      allow delete: if isAuthenticated();
+    }
+
+    // Compliance Documents: Owner-only write/delete, max 15 MB.
     match /compliance_docs/{userId}/{fileName} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && request.auth.uid == userId;
-      allow delete: if request.auth != null && request.auth.uid == userId;
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() &&
+                   request.auth.uid == userId &&
+                   isUnderSizeLimit(15 * 1024 * 1024);
+      allow delete: if isAuthenticated() && request.auth.uid == userId;
     }
   }
 }

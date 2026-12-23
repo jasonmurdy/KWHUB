@@ -36,7 +36,7 @@ export const generateIdealWeekStrategy = async (
     
     try {
         const response = await ai.models.generateContent({
-            model: 'gemini-3-pro-preview',
+            model: 'gemini-3-flash-preview',
             contents: prompt,
             config: {
                 responseMimeType: "application/json",
@@ -96,7 +96,7 @@ export const generateSubtaskPlan = async (
     
     try {
         const response = await ai.models.generateContent({
-            model: 'gemini-3-pro-preview',
+            model: 'gemini-3-flash-preview',
             contents: prompt,
             config: {
                 responseMimeType: "application/json",
@@ -134,44 +134,156 @@ export interface ParsedTask {
     assigneeName?: string;
 }
 
-export const parseTaskInput = async (input: string): Promise<ParsedTask> => {
-    if (!process.env.API_KEY) {
-        throw new Error("Gemini API key not found.");
-    }
-    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+const WEEKDAY_MAP: Record<string, number> = {
+    sun: 0, sunday: 0,
+    mon: 1, monday: 1,
+    tue: 2, tues: 2, tuesday: 2,
+    wed: 3, wednesday: 3,
+    thu: 4, thur: 4, thurs: 4, thursday: 4,
+    fri: 5, friday: 5,
+    sat: 6, saturday: 6,
+};
 
-    const prompt = `
+const toIsoDate = (d: Date) => {
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+};
+
+/**
+ * Zero-cost local parser for quick-add syntax (e.g. "Call seller tomorrow !high @Jason").
+ */
+export const parseTaskInputLocally = (rawInput: string): { parsed: ParsedTask; matchedStructuredCue: boolean } => {
+    let text = rawInput.trim();
+    let priority: string | undefined;
+    let dueDate: string | undefined;
+    let assigneeName: string | undefined;
+    let matchedStructuredCue = false;
+
+    // 1. Priority cues: !high, !urgent, !p1, !low, !p3, !med, !medium
+    const priorityMatch = text.match(/(?:^|\s)(!(?:high|urgent|p1|med|medium|p2|low|p3)|\b(?:high|medium|low)\s+priority\b)/i);
+    if (priorityMatch) {
+        const token = priorityMatch[1].toLowerCase();
+        if (token.includes('high') || token.includes('urgent') || token.includes('p1')) priority = 'High';
+        else if (token.includes('low') || token.includes('p3')) priority = 'Low';
+        else priority = 'Medium';
+        text = text.replace(priorityMatch[0], ' ').trim();
+        matchedStructuredCue = true;
+    }
+
+    // 2. Assignee cues: @Name or "assign to Name"
+    const atMatch = text.match(/(?:^|\s)@([a-zA-Z0-9._-]+)/);
+    const assignToMatch = !atMatch ? text.match(/\bassign(?:ed)?\s+to\s+([a-zA-Z]+(?:\s+[a-zA-Z]+)?)/i) : null;
+    if (atMatch) {
+        assigneeName = atMatch[1];
+        text = text.replace(atMatch[0], ' ').trim();
+        matchedStructuredCue = true;
+    } else if (assignToMatch) {
+        assigneeName = assignToMatch[1].trim();
+        text = text.replace(assignToMatch[0], ' ').trim();
+        matchedStructuredCue = true;
+    }
+
+    // 3. Date cues: ISO YYYY-MM-DD, today, tomorrow, next week, in N days, weekday names
+    const now = new Date();
+    const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+    const inDaysMatch = text.match(/\bin\s+(\d+)\s+days?\b/i);
+    const relativeMatch = text.match(/\b(today|tomorrow|next\s+week)\b/i);
+    const weekdayMatch = text.match(/\b(?:on\s+|next\s+)?(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/i);
+
+    if (isoMatch) {
+        dueDate = isoMatch[1];
+        text = text.replace(isoMatch[0], ' ').trim();
+        matchedStructuredCue = true;
+    } else if (inDaysMatch) {
+        const d = new Date(now);
+        d.setDate(d.getDate() + Number(inDaysMatch[1]));
+        dueDate = toIsoDate(d);
+        text = text.replace(inDaysMatch[0], ' ').trim();
+        matchedStructuredCue = true;
+    } else if (relativeMatch) {
+        const d = new Date(now);
+        const kw = relativeMatch[1].toLowerCase();
+        if (kw === 'tomorrow') d.setDate(d.getDate() + 1);
+        else if (kw.startsWith('next')) d.setDate(d.getDate() + 7);
+        dueDate = toIsoDate(d);
+        text = text.replace(relativeMatch[0], ' ').trim();
+        matchedStructuredCue = true;
+    } else if (weekdayMatch) {
+        const targetDay = WEEKDAY_MAP[weekdayMatch[1].toLowerCase()];
+        if (targetDay !== undefined) {
+            const d = new Date(now);
+            let diff = (targetDay - d.getDay() + 7) % 7;
+            if (diff === 0) diff = 7;
+            d.setDate(d.getDate() + diff);
+            dueDate = toIsoDate(d);
+            text = text.replace(weekdayMatch[0], ' ').trim();
+            matchedStructuredCue = true;
+        }
+    }
+
+    // Clean up stray prepositions left at the end (e.g., "by", "due")
+    const cleanedTitle = text.replace(/\s{2,}/g, ' ').replace(/\b(?:due|by|on)\s*$/i, '').trim() || rawInput.trim();
+
+    return {
+        parsed: {
+            title: cleanedTitle,
+            dueDate,
+            priority: priority || 'Medium',
+            assigneeName,
+        },
+        matchedStructuredCue,
+    };
+};
+
+export const parseTaskInput = async (input: string): Promise<ParsedTask> => {
+    const { parsed, matchedStructuredCue } = parseTaskInputLocally(input);
+
+    // Zero-cost fast path: if local parser extracted cues, input is short/simple, or API key is unset, skip Gemini
+    const wordCount = input.trim().split(/\s+/).length;
+    if (matchedStructuredCue || wordCount <= 6 || !process.env.API_KEY) {
+        return parsed;
+    }
+
+    try {
+        const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+        const prompt = `
     Extract task details from the following natural language input.
     Input: "${input}"
     
     Return a JSON object with:
     - title (string, required)
     - description (string, optional)
-    - dueDate (string, ISO 8601 format YYYY-MM-DD, assume today is ${new Date().toISOString().split('T')[0]})
+    - dueDate (string, ISO 8601 format YYYY-MM-DD, assume today is ${toIsoDate(new Date())})
     - priority (string: 'Low', 'Medium', 'High')
     - assigneeName (string, optional, extract name if mentioned like 'assign to John')
     `;
 
-    const response = await ai.models.generateContent({
-        model: 'gemini-3-flash-preview',
-        contents: prompt,
-        config: {
-            responseMimeType: "application/json",
-            responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                    title: { type: Type.STRING },
-                    description: { type: Type.STRING },
-                    dueDate: { type: Type.STRING },
-                    priority: { type: Type.STRING },
-                    assigneeName: { type: Type.STRING }
-                },
-                required: ['title']
+        const response = await ai.models.generateContent({
+            model: 'gemini-3-flash-preview',
+            contents: prompt,
+            config: {
+                responseMimeType: "application/json",
+                responseSchema: {
+                    type: Type.OBJECT,
+                    properties: {
+                        title: { type: Type.STRING },
+                        description: { type: Type.STRING },
+                        dueDate: { type: Type.STRING },
+                        priority: { type: Type.STRING },
+                        assigneeName: { type: Type.STRING }
+                    },
+                    required: ['title']
+                }
             }
-        }
-    });
+        });
 
-    return JSON.parse(response.text?.trim() || '{}') as ParsedTask;
+        return JSON.parse(response.text?.trim() || '{}') as ParsedTask;
+    } catch (error) {
+        console.warn("Gemini parseTaskInput fallback to local parser:", error);
+        return parsed;
+    }
 };
 
 export const generateNotificationBrief = async (taskTitle: string, taskDescription: string): Promise<string> => {

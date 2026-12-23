@@ -5,8 +5,8 @@
   "description": "Collaborative real estate project management and growth platform.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#8b5cf6",
-  "theme_color": "#8b5cf6",
+  "background_color": "#f4f6fa",
+  "theme_color": "#6366f1",
   "icons": [
     {
       "src": "./icon-192.png",

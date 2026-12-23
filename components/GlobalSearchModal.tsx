@@ -51,7 +51,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ onClose, allTasks
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isParsing, setIsParsing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const { selectProject, viewTask, fetchTaskById, setActiveView, openCreateProjectModal, openCreateTeamModal, editTask } = useAppContext();
+  const { selectProject, viewTask, viewFile, allDocuments, fetchTaskById, setActiveView, openCreateProjectModal, openCreateTeamModal, editTask } = useAppContext();
   const { theme, setTheme } = useTheme();
   const { logOut } = useAuth();
 
@@ -87,7 +87,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ onClose, allTasks
           // Simple assignee matching logic
           const assignees: User[] = [];
           if (parsedData.assigneeName) {
-              const matchedUser = allUsers.find(u => u.name.toLowerCase().includes(parsedData.assigneeName.toLowerCase()));
+              const matchedUser = allUsers.find(u => u.name.toLowerCase().includes(parsedData.assigneeName!.toLowerCase()));
               if (matchedUser) assignees.push(matchedUser);
           }
 
@@ -151,7 +151,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ onClose, allTasks
             items: [{
                 id: 'smart-add',
                 title: `Create task: "${query.substring(1).trim()}"`,
-                description: "AI will parse details like date and priority",
+                description: "Parses dates (tomorrow, Fri), !high, @assignee locally ($0) with AI fallback",
                 icon: <SparklesIcon className="h-4 w-4 text-primary" />,
                 action: handleSmartAdd
             }]
@@ -172,6 +172,35 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ onClose, allTasks
     }
 
     if (query.trim()) {
+        // Filter Documents / Knowledge Vault
+        const filteredDocs = allDocuments.filter(doc => {
+            const plain = (doc.content || '').replace(/<[^>]*>?/gm, '').toLowerCase();
+            return doc.title.toLowerCase().includes(lowerCaseQuery) || plain.includes(lowerCaseQuery);
+        });
+        if (filteredDocs.length > 0) {
+            groups.push({
+                title: "Knowledge Vault Docs",
+                items: filteredDocs.slice(0, 8).map(d => ({
+                    id: `doc-${d.id}`,
+                    title: d.title,
+                    description: d.projectId ? `Project: ${projects.find(p => p.id === d.projectId)?.name || 'Unknown'}` : 'Workspace Wiki',
+                    icon: <FileTextIcon className="h-4 w-4 text-primary" />,
+                    action: () => {
+                        if (d.projectId) selectProject(d.projectId, false);
+                        viewFile({
+                            id: d.id,
+                            name: d.title,
+                            url: '#',
+                            fileType: 'hub_doc',
+                            docId: d.id,
+                            projectId: d.projectId,
+                        });
+                        onClose();
+                    }
+                }))
+            });
+        }
+
         // Filter Projects
         const filteredProjects = projects.filter(project => 
             project.name.toLowerCase().includes(lowerCaseQuery) || 
@@ -198,7 +227,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ onClose, allTasks
         if (filteredTasks.length > 0) {
              groups.push({
                 title: "Tasks",
-                items: filteredTasks.map(t => ({
+                items: filteredTasks.slice(0, 15).map(t => ({
                     id: t.id,
                     title: t.title,
                     description: `In: ${projects.find(p => p.id === t.projectId)?.name || 'Unknown Project'}`,
@@ -217,7 +246,7 @@ const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ onClose, allTasks
     }
 
     return groups;
-  }, [query, commands, projects, allTasks, selectProject, viewTask, fetchTaskById, onClose, handleSmartAdd]);
+  }, [query, commands, projects, allTasks, allDocuments, selectProject, viewTask, viewFile, fetchTaskById, onClose, handleSmartAdd]);
 
   const flatItems = useMemo(() => filteredResults.flatMap(g => g.items), [filteredResults]);
 

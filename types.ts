@@ -189,17 +189,20 @@ export interface FormResponse {
 export interface Document {
   id: string;
   projectId?: string;
+  parentId?: string | null;
+  icon?: string;
   title: string;
   content: string; 
   authorId: string;
   editors?: string[]; 
+  memberIds?: string[];
   createdAt: Date;
   updatedAt: Date;
 }
 
 export interface Comment {
   id: string;
-  user: User;
+  user: Pick<User, 'id' | 'name' | 'avatarUrl'> & Partial<User>;
   text: string;
   timestamp: Date;
 }
@@ -238,7 +241,7 @@ export interface Subtask {
 
 export interface AuditLog {
   id: string;
-  user: User;
+  user: Pick<User, 'id' | 'name' | 'avatarUrl'> & Partial<User>;
   action: string;
   details?: string;
   timestamp: Date;
@@ -260,13 +263,6 @@ export interface Expense {
   description: string;
   amount: number;
   date: Date;
-}
-
-export interface RecruitmentSlot {
-  roleId: string;
-  roleName: string;
-  countNeeded: number;
-  filledBy: string[]; 
 }
 
 export interface RecruitmentSlot {
@@ -329,6 +325,20 @@ export interface SavedFilter {
     keyword?: string;
     assigneeIds?: string[];
     priorities?: TaskPriority[];
+    hideCompleted?: boolean;
+  };
+}
+
+export interface AutomationRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  triggerStatusId: string;
+  actions: {
+    setPriority?: TaskPriority;
+    assignUserId?: string;
+    dueInDays?: number;
+    applyTemplateId?: string;
   };
 }
 
@@ -356,6 +366,7 @@ export interface Project {
   ownerId?: string;
   workflow: WorkflowStatus[];
   customFields?: CustomFieldDefinition[];
+  automationRules?: AutomationRule[];
   teamId?: string;
   memberIds?: string[];
   team: User[]; 

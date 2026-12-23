@@ -119,27 +119,26 @@ export const Sidebar: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ is
       <motion.div
         initial={{ x: '-100%' }}
         animate={{ x: isOpen ? '0%' : '-100%' }}
-        transition={{ type: 'spring', stiffness: 400, damping: 40 }}
-        className="fixed inset-y-0 left-0 w-72 bg-surface border-r border-outline/10 z-[100] flex flex-col lg:static lg:!translate-x-0 overflow-hidden shadow-2xl lg:shadow-none"
+        transition={{ type: 'spring', stiffness: 420, damping: 40 }}
+        className="fixed inset-y-0 left-0 w-[82vw] max-w-[300px] lg:w-72 h-[100dvh] bg-surface border-r border-outline/20 z-[125] flex flex-col lg:static lg:!translate-x-0 overflow-hidden shadow-2xl lg:shadow-none safe-area-top safe-area-bottom"
       >
         {/* Branding Header */}
-        <div className="p-6 flex items-center justify-between flex-shrink-0">
+        <div className="px-5 py-4 sm:p-6 flex items-center justify-between flex-shrink-0 border-b border-outline/10">
           <div className="flex items-center gap-3">
              <div className="relative group">
-                <div className="absolute inset-0 bg-primary/20 blur-xl rounded-full group-hover:bg-primary/40 transition-all duration-500" />
-                <KWHubMark className="h-10 w-10 relative z-10 drop-shadow-m3-md" />
+                <KWHubMark className="h-9 w-9 relative z-10" />
              </div>
              <div className="flex flex-col">
-               <span className="font-black text-xl tracking-tighter text-on-surface leading-none">KW<span className="text-primary">Hub</span></span>
-               <span className="text-[8px] font-black uppercase tracking-[0.3em] text-on-surface-variant opacity-40 mt-1">Inspire Productivity</span>
+               <span className="font-extrabold text-lg tracking-tight text-on-surface leading-none">KW<span className="text-primary">Hub</span></span>
+               <span className="text-[10px] font-medium text-on-surface-variant mt-0.5">Workspace</span>
              </div>
           </div>
-          <button onClick={onClose} className="lg:hidden p-2 text-on-surface-variant hover:bg-danger/10 hover:text-danger rounded-xl transition-all">
-            <XIcon className="h-6 w-6" />
+          <button onClick={onClose} className="lg:hidden w-10 h-10 flex items-center justify-center text-on-surface-variant hover:bg-danger/10 hover:text-danger rounded-xl transition-colors" aria-label="Close menu">
+            <XIcon className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto custom-scrollbar px-4 space-y-4">
+        <div className="flex-1 overflow-y-auto custom-scrollbar px-3.5 py-3 space-y-4">
           {/* Navigation Categories */}
           {categories.map((category) => {
             const isExpanded = expandedCategories.has(category.id);
@@ -147,10 +146,10 @@ export const Sidebar: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ is
               <section key={category.id} className="space-y-1">
                 <button 
                   onClick={() => toggleCategory(category.id)}
-                  className="flex items-center justify-between w-full px-3 py-2 text-[10px] font-black text-on-surface-variant uppercase tracking-[0.2em] opacity-60 hover:opacity-100 transition-all group"
+                  className="flex items-center justify-between w-full px-3 py-2 text-[11px] font-bold text-on-surface-variant/80 uppercase tracking-wider hover:text-on-surface transition-colors"
                 >
                   <span>{category.label}</span>
-                  <ChevronDownIcon className={`h-3 w-3 transition-transform duration-300 ${isExpanded ? 'rotate-0' : '-rotate-90'}`} />
+                  <ChevronDownIcon className={`h-3.5 w-3.5 transition-transform duration-200 ${isExpanded ? 'rotate-0' : '-rotate-90'}`} />
                 </button>
                 
                 <AnimatePresence initial={false}>
@@ -159,7 +158,7 @@ export const Sidebar: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ is
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
                       exit={{ height: 0, opacity: 0 }}
-                      transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+                      transition={{ duration: 0.18 }}
                       className="space-y-0.5 overflow-hidden"
                     >
                       {category.items.map((item) => {
@@ -171,14 +170,14 @@ export const Sidebar: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ is
                               setActiveView(item.view);
                               onClose();
                             }}
-                            className={`flex items-center gap-3 w-full px-4 py-2.5 rounded-2xl transition-all duration-200 relative group
+                            className={`flex items-center gap-3 w-full px-3.5 py-2.5 min-h-[44px] rounded-xl transition-colors relative group
                               ${isActive 
-                                ? 'bg-primary/10 text-primary shadow-sm' 
-                                : 'text-on-surface-variant hover:bg-on-surface/5 hover:text-on-surface'}`}
+                                ? 'bg-primary/12 text-primary font-semibold' 
+                                : 'text-on-surface-variant hover:bg-on-surface/5 hover:text-on-surface font-medium'}`}
                           >
-                            {isActive && <motion.div layoutId="activeNav" className="absolute left-0 w-1 h-5 bg-primary rounded-full" />}
-                            <span className={`${isActive ? 'scale-110' : 'group-hover:scale-110'} transition-transform`}>{item.icon}</span>
-                            <span className="text-xs font-black uppercase tracking-widest">{item.label}</span>
+                            {isActive && <motion.div layoutId="activeNav" className="absolute left-0 w-1 h-5 bg-primary rounded-r-full" />}
+                            <span>{item.icon}</span>
+                            <span className="text-sm">{item.label}</span>
                           </button>
                         );
                       })}

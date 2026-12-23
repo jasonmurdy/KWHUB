@@ -10,12 +10,25 @@ import { db, app } from '../services/firebase';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 import { notificationService } from '../services/notificationService';
+import { backupService } from '../services/backupService';
 import { 
   Project, Task, User, Team, Notification, Template, 
   AvailabilityBlock, IdealBlock, Document, Form, FormResponse,
   Attachment, TaskPriority, TableViewColumnConfig, Subtask, Expense, ChatMessage, IdealWeekSettings, Habit, HabitLog, ChecklistItem, AuditLog, NotificationPreferences
 } from '../types';
 import { DEFAULT_WORKFLOW } from '../constants';
+
+const MAX_AUDIT_ENTRIES = 50;
+
+/**
+ * Strips full User profile down to minimal author fields so embedded comments and
+ * audit logs don't bloat Task documents toward Firestore's 1 MiB document limit.
+ */
+const toCompactUser = (user: Pick<User, 'id' | 'name' | 'avatarUrl'> | null | undefined) => ({
+  id: user?.id || 'system',
+  name: user?.name || 'System',
+  avatarUrl: user?.avatarUrl || '',
+});
 
 /**
  * Robustly cleans objects for storage in Firestore/State.
@@ -114,6 +127,7 @@ interface AppContextType {
   checklist: ChecklistItem[];
   idealWeekSettings: IdealWeekSettings;
   projectDocuments: Document[];
+  allDocuments: Document[];
   forms: Form[];
   activeView: string;
   projectSubView: string;
@@ -155,7 +169,7 @@ interface AppContextType {
   updateForm: (id: string, updates: Partial<Form>) => Promise<void>;
   deleteForm: (id: string) => Promise<void>;
   fetchFormResponses: (formId: string) => Promise<FormResponse[]>;
-  createDocument: (title: string, content: string) => Promise<void>;
+  createDocument: (title: string, content: string, options?: { parentId?: string | null; projectId?: string | null; icon?: string }) => Promise<string>;
   updateDocument: (id: string, updates: Partial<Document>) => Promise<void>;
   deleteDocument: (id: string) => Promise<void>;
   addTask: (task: Partial<Task>) => Promise<void>;
@@ -220,7 +234,7 @@ interface AppContextType {
   stopFocusSession: () => void;
   setDashboardLayout: (layout: string[]) => void;
   backupTeamToDrive: (teamId: string) => Promise<void>;
-  reorderTasksInColumn: (statusId: string, taskIds: string[]) => Promise<void>;
+  reorderTasksInColumn: (statusId: string, taskIds: string[], movedTaskId?: string) => Promise<void>;
   setTableViewConfig: (config: TableViewColumnConfig[]) => void;
   setCardVisibilityConfig: (config: { showSubtasks: boolean; showPriority: boolean; showDueDate: boolean; showAssignees: boolean }) => void;
   defaultTableViewConfig: TableViewColumnConfig[];
@@ -261,8 +275,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [projects, setProjects] = useState<Project[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [dashboardTasks, setDashboardTasks] = useState<Task[]>([]);
-  const [projectTasks, setProjectTasks] = useState<Task[]>([]);
   const [allTasks, setAllTasks] = useState<Task[]>([]);
+  const [allDocuments, setAllDocuments] = useState<Document[]>([]);
   const [googleTasks, setGoogleTasks] = useState<unknown[]>([]);
   const [teamChatMessages, setTeamChatMessages] = useState<ChatMessage[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -272,8 +286,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [habits, setHabits] = useState<Habit[]>([]);
   const [habitLogs, setHabitLogs] = useState<HabitLog[]>([]);
   const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
-  const [idealWeekSettings, setIdealWeekSettings] = useState<IdealWeekSettings>(DEFAULT_IDEAL_WEEK_SETTINGS);
-  const [projectDocuments, setProjectDocuments] = useState<Document[]>([]);
+  const [idealWeekSettings, setIdealWeekSettings] = useState<IdealWeekSettings>(() => {
+    try {
+      const saved = localStorage.getItem('kwhub_ideal_week_settings');
+      if (saved) return { ...DEFAULT_IDEAL_WEEK_SETTINGS, ...JSON.parse(saved) };
+    } catch { /* ignore storage errors */ }
+    return DEFAULT_IDEAL_WEEK_SETTINGS;
+  });
   const [forms, setForms] = useState<Form[]>([]);
   const [activeView, setActiveViewState] = useState('dashboard');
   const [projectSubView, setProjectSubViewState] = useState('kanban');
@@ -301,15 +320,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cardVisibilityConfig, setCardVisibilityConfig] = useState({ showSubtasks: true, showPriority: true, showDueDate: true, showAssignees: true });
   const [viewingFile, setViewingFile] = useState<Attachment | null>(null);
   const [isFileViewerOpen, setIsFileViewerOpen] = useState(false);
-  
-  const lastNotificationId = useRef<string | null>(null);
+
   const allTasksRef = useRef<Task[]>([]);
   useEffect(() => { allTasksRef.current = allTasks; }, [allTasks]);
 
+  const notificationsRef = useRef<Notification[]>([]);
+  useEffect(() => { notificationsRef.current = notifications; }, [notifications]);
+
   const selectedProject = useMemo(() => projects.find(p => p.id === selectedProjectId) || null, [projects, selectedProjectId]);
   const selectedTeam = useMemo(() => teams.find(t => t.id === selectedTeamId) || null, [teams, selectedTeamId]);
+
+  // Derive projectTasks in memory from allTasks — eliminates a duplicate Firestore tasks listener!
+  const projectTasks = useMemo(() => {
+    if (!selectedProjectId) return [];
+    return allTasks
+      .filter(t => t.projectId === selectedProjectId)
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
+  }, [allTasks, selectedProjectId]);
+
+  // Derive projectDocuments (project-scoped + workspace-wide docs) from single allDocuments listener
+  const projectDocuments = useMemo(() => {
+    if (!selectedProjectId) return allDocuments.filter(d => !d.projectId);
+    return allDocuments.filter(d => d.projectId === selectedProjectId || !d.projectId);
+  }, [allDocuments, selectedProjectId]);
+
   const activeTaskList = useMemo(() => (activeView === 'dashboard' || activeView === 'calendar' || activeView === 'reports' || activeView === 'activity') ? allTasks : projectTasks, [activeView, allTasks, projectTasks]);
-  const viewingTask = useMemo(() => activeTaskList.find(t => t.id === viewingTaskId) || null, [activeTaskList, viewingTaskId]);
+  const viewingTask = useMemo(() => activeTaskList.find(t => t.id === viewingTaskId) || allTasks.find(t => t.id === viewingTaskId) || null, [activeTaskList, allTasks, viewingTaskId]);
   const viewingLead = useMemo(() => allTasks.find(t => t.id === viewingLeadId) || null, [allTasks, viewingLeadId]);
   const archivedProjects = useMemo(() => projects.filter(p => p.isArchived), [projects]);
 
@@ -332,14 +368,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const notifyUserExternally = useCallback(async (userId: string, message: string, type?: keyof NotificationPreferences) => {
     const user = allUsers.find(u => u.id === userId);
     if (user?.googleChatWebhook) {
-      // Check granular toggles
       if (user.notificationPreferences) {
           if (type && user.notificationPreferences[type] === false) {
-              console.log(`External notification suppressed by user preference: ${type}`);
               return;
           }
           if (user.notificationPreferences.teamAlerts === false) {
-              console.log(`External notifications disabled for user.`);
               return;
           }
       }
@@ -353,24 +386,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       message: string, 
       metadata: { taskId?: string; projectId?: string; teamId?: string; taskTitle?: string; link?: string }
   ) => {
-      console.log('DEBUG: createNotification called', { targetUserId, type, message, metadata });
-      if (!targetUserId || targetUserId === authUser?.id) {
-          console.log('DEBUG: createNotification skipped (self or no target)', { targetUserId, authUserId: authUser?.id });
+      if (!targetUserId) return;
+      // Allow self-notifications for deadline reminders, skip self for mentions/assignments/handoffs
+      if (targetUserId === authUser?.id && type !== 'deadline') {
           return;
       }
-      const targetUser = allUsers.find(u => u.id === targetUserId);
+      const targetUser = allUsers.find(u => u.id === targetUserId) || (targetUserId === authUser?.id ? authUser : undefined);
       await notificationService.create(
           targetUserId,
           type,
           message,
-          { name: authUser?.name || 'System', avatarUrl: authUser?.avatarUrl || '' },
+          { name: type === 'deadline' ? 'Deadline Reminder' : (authUser?.name || 'System'), avatarUrl: authUser?.avatarUrl || '' },
           metadata,
           targetUser?.notificationPreferences
       );
   }, [allUsers, authUser]);
 
   const triggerTeamAlert = useCallback(async (teamId: string | undefined, message: string, threadKey?: string, projectId?: string) => {
-    // 1. Project Webhook
     if (projectId) {
       const project = projects.find(p => p.id === projectId);
       if (project?.integrations?.googleChatWebhook) {
@@ -378,7 +410,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    // 2. Team Webhook
     if (teamId) {
       const team = teams.find(t => t.id === teamId);
       if (team?.dailySummaryWebhook) {
@@ -387,11 +418,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [projects, teams, sendGoogleChatNotification]);
 
+  // Zero-read deadline check: verifies against in-memory notifications + localStorage instead of querying Firestore per task
   useEffect(() => {
     if (!authUser || allTasks.length === 0) return;
 
     const checkDeadlines = async () => {
         const now = new Date();
+        const todayKey = now.toISOString().split('T')[0];
+        const storageKey = `kwhub_deadline_notified_${authUser.id}_${todayKey}`;
+        let notifiedToday: Set<string>;
+        try {
+            notifiedToday = new Set<string>(JSON.parse(localStorage.getItem(storageKey) || '[]'));
+        } catch {
+            notifiedToday = new Set<string>();
+        }
+
+        const startOfDayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        notificationsRef.current.forEach(n => {
+            if (n.type === 'deadline' && n.taskId && n.createdAt && new Date(n.createdAt).getTime() >= startOfDayMs) {
+                notifiedToday.add(n.taskId);
+            }
+        });
+
         const tomorrow = new Date(now);
         tomorrow.setDate(tomorrow.getDate() + 1);
         tomorrow.setHours(23, 59, 59, 999);
@@ -401,21 +449,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const due = new Date(t.dueDate);
             const isDueSoon = due > now && due <= tomorrow;
             const status = t.status || '';
-            const isDone = ['done', 'complete', 'closed', 'archived', 'sold', 'launched'].some(s => status.toLowerCase().includes(s));
+            const isDone = t.isCompleted || ['done', 'complete', 'closed', 'archived', 'sold', 'launched'].some(s => status.toLowerCase().includes(s));
             const isAssigned = (t.assigneeIds || []).includes(authUser.id);
-            return isDueSoon && !isDone && isAssigned;
+            return isDueSoon && !isDone && isAssigned && !notifiedToday.has(t.id);
         });
 
+        let updated = false;
         for (const task of upcomingTasks) {
-            const alreadyNotified = await notificationService.hasNotifiedToday(authUser.id, task.id, 'deadline');
-            if (!alreadyNotified) {
-                await createNotification(
-                    authUser.id,
-                    'deadline',
-                    `Task "${task.title}" is due soon.`,
-                    { taskId: task.id, projectId: task.projectId, taskTitle: task.title, link: `view=project&id=${task.projectId}&taskId=${task.id}` }
-                );
-            }
+            notifiedToday.add(task.id);
+            updated = true;
+            await createNotification(
+                authUser.id,
+                'deadline',
+                `Task "${task.title}" is due soon.`,
+                { taskId: task.id, projectId: task.projectId, taskTitle: task.title, link: `view=project&id=${task.projectId}&taskId=${task.id}` }
+            );
+        }
+
+        if (updated) {
+            try {
+                localStorage.setItem(storageKey, JSON.stringify(Array.from(notifiedToday)));
+            } catch { /* ignore quota errors */ }
         }
     };
 
@@ -434,6 +488,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (error) { console.error("Google Tasks Fetch Failed:", error); }
   }, [authUser, getValidGoogleToken]);
 
+  // Core always-needed subscriptions (minimal set: users, projects, teams, notifications, checklists, tasks, documents)
   useEffect(() => {
     if (!authUser) return;
     const unsubUsers = onSnapshot(collection(db, 'users'), 
@@ -452,37 +507,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         snapshot => setNotifications(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Notification)),
         (error) => console.error("Notifications snapshot error:", error)
     );
-    const unsubTemplates = onSnapshot(query(collection(db, 'templates'), or(where('isShared', '==', true), where('creatorId', '==', authUser.id))), 
-        snapshot => setTemplates(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Template)),
-        (error) => console.error("Templates snapshot error:", error)
-    );
-    const unsubForms = onSnapshot(query(collection(db, 'forms'), or(where('creatorId', '==', authUser.id), where('memberIds', 'array-contains', authUser.id))), 
-        snapshot => setForms(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Form)),
-        (error) => console.error("Forms snapshot error:", error)
-    );
-    const unsubIdeal = onSnapshot(query(collection(db, 'ideal_weeks'), where('userId', '==', authUser.id)), 
-        snapshot => setIdealBlocks(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as IdealBlock)),
-        (error) => console.error("Ideal weeks snapshot error:", error)
-    );
-    const unsubMyAvail = onSnapshot(query(collection(db, 'availabilityBlocks'), where('userId', '==', authUser.id), orderBy('startTime', 'asc')), 
-        snapshot => setAvailabilityBlocks(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as AvailabilityBlock)),
-        (error) => console.error("Availability blocks snapshot error:", error)
-    );
-    const unsubHabits = onSnapshot(query(collection(db, 'habits'), where('userId', '==', authUser.id)), 
-        snapshot => setHabits(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Habit)),
-        (error) => console.error("Habits snapshot error:", error)
-    );
-    const unsubHabitLogs = onSnapshot(query(collection(db, 'habitLogs'), where('userId', '==', authUser.id)), 
-        snapshot => setHabitLogs(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as HabitLog)),
-        (error) => console.error("Habit logs snapshot error:", error)
-    );
     const unsubChecklist = onSnapshot(query(collection(db, 'checklists'), where('userId', '==', authUser.id), orderBy('createdAt', 'desc')), 
-        snapshot => {
-            setChecklist(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as ChecklistItem));
-        },
+        snapshot => setChecklist(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as ChecklistItem)),
         (error) => console.error("Checklist snapshot error:", error)
     );
-
+    const unsubDocuments = onSnapshot(query(collection(db, 'documents'), where('memberIds', 'array-contains', authUser.id)),
+        snapshot => setAllDocuments(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Document)),
+        (error) => console.error("Documents snapshot error:", error)
+    );
     const unsubGlobalTasks = onSnapshot(query(collection(db, 'tasks'), where('memberIds', 'array-contains', authUser.id)), 
         snapshot => {
             const tasks = snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Task);
@@ -493,20 +525,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (error) => console.error("Global tasks snapshot error:", error)
     );
 
-    return () => { unsubUsers(); unsubProjects(); unsubTeams(); unsubNotifications(); unsubTemplates(); unsubForms(); unsubIdeal(); unsubMyAvail(); unsubGlobalTasks(); unsubHabits(); unsubHabitLogs(); unsubChecklist(); };
+    return () => { unsubUsers(); unsubProjects(); unsubTeams(); unsubNotifications(); unsubChecklist(); unsubDocuments(); unsubGlobalTasks(); };
   }, [authUser]);
+
+  // Lazy subscription: Habits & HabitLogs (only active on Dashboard or Habits views)
+  const needsHabits = activeView === 'dashboard' || activeView === 'habits';
+  useEffect(() => {
+    if (!authUser || !needsHabits) return;
+    const unsubHabits = onSnapshot(query(collection(db, 'habits'), where('userId', '==', authUser.id)), 
+        snapshot => setHabits(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Habit)),
+        (error) => console.error("Habits snapshot error:", error)
+    );
+    const unsubHabitLogs = onSnapshot(query(collection(db, 'habitLogs'), where('userId', '==', authUser.id)), 
+        snapshot => setHabitLogs(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as HabitLog)),
+        (error) => console.error("Habit logs snapshot error:", error)
+    );
+    return () => { unsubHabits(); unsubHabitLogs(); };
+  }, [authUser, needsHabits]);
+
+  // Lazy subscription: Templates (only when viewing templates, forms, projects, or template modals)
+  const needsTemplates = activeView === 'templates' || activeView === 'forms' || activeView === 'project' || !!templateToApply || !!templateToApplyToTask || !!editingTemplate;
+  useEffect(() => {
+    if (!authUser || !needsTemplates) return;
+    return onSnapshot(query(collection(db, 'templates'), or(where('isShared', '==', true), where('creatorId', '==', authUser.id))), 
+        snapshot => setTemplates(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Template)),
+        (error) => console.error("Templates snapshot error:", error)
+    );
+  }, [authUser, needsTemplates]);
+
+  // Lazy subscription: Forms (only when on Forms view)
+  const needsForms = activeView === 'forms';
+  useEffect(() => {
+    if (!authUser || !needsForms) return;
+    return onSnapshot(query(collection(db, 'forms'), or(where('creatorId', '==', authUser.id), where('memberIds', 'array-contains', authUser.id))), 
+        snapshot => setForms(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Form)),
+        (error) => console.error("Forms snapshot error:", error)
+    );
+  }, [authUser, needsForms]);
+
+  // Lazy subscription: Ideal Week blocks (only on Ideal Week or Calendar views)
+  const needsIdealWeek = activeView === 'ideal-week' || activeView === 'calendar';
+  useEffect(() => {
+    if (!authUser || !needsIdealWeek) return;
+    return onSnapshot(query(collection(db, 'ideal_weeks'), where('userId', '==', authUser.id)), 
+        snapshot => setIdealBlocks(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as IdealBlock)),
+        (error) => console.error("Ideal weeks snapshot error:", error)
+    );
+  }, [authUser, needsIdealWeek]);
+
+  // Lazy subscription: Availability blocks (only on Teams view or Set Availability modal)
+  const needsAvailability = activeView === 'teams' || isSettingAvailability;
+  useEffect(() => {
+    if (!authUser || !needsAvailability) return;
+    return onSnapshot(query(collection(db, 'availabilityBlocks'), where('userId', '==', authUser.id), orderBy('startTime', 'asc')), 
+        snapshot => setAvailabilityBlocks(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as AvailabilityBlock)),
+        (error) => console.error("Availability blocks snapshot error:", error)
+    );
+  }, [authUser, needsAvailability]);
 
   useEffect(() => {
     if (!authUser || !selectedTeamId) { setTeamChatMessages([]); return; }
     return onSnapshot(query(collection(db, 'team_chats'), where('teamId', '==', selectedTeamId), orderBy('timestamp', 'desc'), limit(100)), snapshot => setTeamChatMessages(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as ChatMessage).reverse()));
   }, [authUser, selectedTeamId]);
-
-  useEffect(() => {
-    if (!authUser || !selectedProjectId) { setProjectTasks([]); setProjectDocuments([]); return; }
-    const unsubTasks = onSnapshot(query(collection(db, 'tasks'), where('memberIds', 'array-contains', authUser.id), where('projectId', '==', selectedProjectId), orderBy('order', 'asc')), snapshot => setProjectTasks(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Task)));
-    const unsubDocs = onSnapshot(query(collection(db, 'documents'), where('memberIds', 'array-contains', authUser.id), where('projectId', '==', selectedProjectId)), snapshot => setProjectDocuments(snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as Document)));
-    return () => { unsubTasks(); unsubDocs(); };
-  }, [authUser, selectedProjectId]);
 
   const setActiveView = useCallback((view: string) => setActiveViewState(view), []);
   const setProjectSubView = useCallback((view: string) => setProjectSubViewState(view), []);
@@ -563,7 +643,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteProject = useCallback(async (id: string) => {
     if (!window.confirm("Are you sure you want to delete this project and all associated tasks?")) return;
     const project = projects.find(p => p.id === id);
-    await deleteDoc(doc(db, 'projects', id));
+
+    // Cascade-delete associated tasks and documents in batches so no orphans remain
+    const relatedTaskIds = allTasksRef.current.filter(t => t.projectId === id).map(t => t.id);
+    const relatedDocIds = allDocuments.filter(d => d.projectId === id).map(d => d.id);
+    const refsToDelete = [
+      ...relatedTaskIds.map(tid => doc(db, 'tasks', tid)),
+      ...relatedDocIds.map(did => doc(db, 'documents', did)),
+      doc(db, 'projects', id),
+    ];
+
+    for (let i = 0; i < refsToDelete.length; i += 450) {
+      const batch = writeBatch(db);
+      refsToDelete.slice(i, i + 450).forEach(ref => batch.delete(ref));
+      await batch.commit();
+    }
+
     if (selectedProjectId === id) setSelectedProjectId(null);
     addToast({ type: 'info', title: 'Project Deleted' });
 
@@ -574,7 +669,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             sendGoogleChatNotification(team.dailySummaryWebhook, message, `team_${team.id}`);
         }
     }
-  }, [selectedProjectId, addToast, projects, teams, authUser, sendGoogleChatNotification]);
+  }, [selectedProjectId, addToast, projects, teams, allDocuments, authUser, sendGoogleChatNotification]);
 
   const archiveProject = useCallback(async (id: string) => {
     const project = projects.find(p => p.id === id);
@@ -599,31 +694,88 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const oldTask = allTasksRef.current.find(t => t.id === id);
       if (!oldTask) return;
 
+      const nextUpdates: Partial<Task> = { ...updates };
       const auditEntries: AuditLog[] = [];
       const now = new Date();
+      const compactActor = toCompactUser(authUser);
 
       // Handoff Logic: Status Change
-      if (updates.status && updates.status !== oldTask.status && authUser) {
+      if (nextUpdates.status && nextUpdates.status !== oldTask.status && authUser) {
           const project = projects.find(p => p.id === oldTask.projectId);
           const oldStatusName = project?.workflow.find(s => s.id === oldTask.status)?.name || oldTask.status;
-          const newStatusName = project?.workflow.find(s => s.id === updates.status)?.name || updates.status;
+          const newStatusName = project?.workflow.find(s => s.id === nextUpdates.status)?.name || nextUpdates.status;
           
           // Auto-set isCompleted if status matches common "done" names or is the last status
           if (project && project.workflow.length > 0) {
               const doneNames = ['done', 'complete', 'closed', 'archived', 'sold', 'launched'];
-              const currentStatus = project.workflow.find(s => s.id === updates.status);
+              const currentStatus = project.workflow.find(s => s.id === nextUpdates.status);
               const lastStatus = project.workflow[project.workflow.length - 1];
               
               const isDone = (currentStatus && doneNames.includes(currentStatus.name.toLowerCase())) || 
-                             updates.status === lastStatus.id ||
-                             updates.status === 'done';
+                             nextUpdates.status === lastStatus.id ||
+                             nextUpdates.status === 'done';
               
-              updates.isCompleted = isDone;
+              nextUpdates.isCompleted = isDone;
+          }
+
+          // Client-side Board Automation Rules ("Butler"-lite) — evaluated in the same single write ($0 extra cost)
+          const matchingRules = (project?.automationRules || []).filter(
+              r => r.enabled && r.triggerStatusId === nextUpdates.status
+          );
+          if (matchingRules.length > 0) {
+              const appliedRuleNames: string[] = [];
+              let currentSubtasks = [...(nextUpdates.subtasks || oldTask.subtasks || [])];
+              let currentAssignees = [...(nextUpdates.assigneeIds || oldTask.assigneeIds || [])];
+
+              for (const rule of matchingRules) {
+                  appliedRuleNames.push(rule.name);
+                  if (rule.actions.setPriority) {
+                      nextUpdates.priority = rule.actions.setPriority;
+                  }
+                  if (rule.actions.assignUserId && !currentAssignees.includes(rule.actions.assignUserId)) {
+                      currentAssignees.push(rule.actions.assignUserId);
+                      nextUpdates.assigneeIds = currentAssignees;
+                  }
+                  if (typeof rule.actions.dueInDays === 'number' && rule.actions.dueInDays >= 0) {
+                      const targetDue = new Date(now);
+                      targetDue.setDate(targetDue.getDate() + rule.actions.dueInDays);
+                      nextUpdates.dueDate = targetDue;
+                  }
+                  if (rule.actions.applyTemplateId) {
+                      const tmpl = templates.find(t => t.id === rule.actions.applyTemplateId);
+                      if (tmpl && tmpl.tasks.length > 0) {
+                          const existingTitles = new Set(currentSubtasks.map(s => s.title.toLowerCase()));
+                          const injected: Subtask[] = tmpl.tasks
+                              .filter(t => !existingTitles.has(t.title.toLowerCase()))
+                              .map(t => ({
+                                  id: Math.random().toString(36).substr(2, 9),
+                                  title: t.title,
+                                  isCompleted: false,
+                                  section: t.section || tmpl.name,
+                              }));
+                          if (injected.length > 0) {
+                              currentSubtasks = [...currentSubtasks, ...injected];
+                              nextUpdates.subtasks = currentSubtasks;
+                          }
+                      }
+                  }
+              }
+
+              if (appliedRuleNames.length > 0) {
+                  auditEntries.push({
+                      id: `auto_${Math.random().toString(36).substr(2, 9)}`,
+                      user: toCompactUser(null),
+                      action: 'Automation Applied',
+                      details: `Triggered: ${appliedRuleNames.join(', ')}`,
+                      timestamp: now
+                  });
+                  addToast({ type: 'info', title: 'Board Automation Triggered', message: appliedRuleNames.join(', ') });
+              }
           }
 
           auditEntries.push({
               id: Math.random().toString(36).substr(2, 9),
-              user: authUser,
+              user: compactActor,
               action: 'Status Handoff',
               details: `Moved from ${oldStatusName} to ${newStatusName}`,
               timestamp: now
@@ -633,20 +785,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           (oldTask.assigneeIds || []).forEach(uid => {
               if (uid !== authUser.id) {
                   createNotification(uid, 'handoff', `Task "${oldTask.title}" moved to ${newStatusName}`, { taskId: id, projectId: oldTask.projectId, taskTitle: oldTask.title, link: `view=project&id=${oldTask.projectId}&taskId=${id}` });
-                  
-                  // External Notification
                   notifyUserExternally(uid, `🔄 **Task Update: ${oldTask.title}**\n\nStatus changed to **${newStatusName}** by ${authUser.name}.\n\n*Project: ${project?.name || 'Unknown'}*`, 'handoffs');
               }
           });
 
           // Milestone Alert
-          if (updates.isCompleted && !oldTask.isCompleted && (project?.teamId || project?.integrations?.googleChatWebhook)) {
+          if (nextUpdates.isCompleted && !oldTask.isCompleted && (project?.teamId || project?.integrations?.googleChatWebhook)) {
               triggerTeamAlert(project?.teamId, `🏆 **Milestone Achieved: ${oldTask.title}**\n\nA key objective in **${project?.name}** has been secured by ${authUser.name}. Velocity increasing.`, undefined, project?.id);
           }
       }
 
       // Priority Escalation Alert
-      if (updates.priority === TaskPriority.HIGH && oldTask.priority !== TaskPriority.HIGH) {
+      if (nextUpdates.priority === TaskPriority.HIGH && oldTask.priority !== TaskPriority.HIGH) {
           const project = projects.find(p => p.id === oldTask.projectId);
           if (project?.teamId || project?.integrations?.googleChatWebhook) {
               triggerTeamAlert(project?.teamId, `🚨 **Priority Escalation: ${oldTask.title}**\n\nTask priority has been elevated to **HIGH** in **${project?.name}**. Adjusting focus.`, undefined, project?.id);
@@ -654,14 +804,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       // Handoff Logic: Assignee Change
-      if (updates.assigneeIds && authUser) {
-          const newAssignees = updates.assigneeIds.filter(uid => !(oldTask.assigneeIds || []).includes(uid));
+      if (nextUpdates.assigneeIds && authUser) {
+          const newAssignees = nextUpdates.assigneeIds.filter(uid => !(oldTask.assigneeIds || []).includes(uid));
 
           if (newAssignees.length > 0) {
               const names = newAssignees.map(uid => allUsers.find(u => u.id === uid)?.name).filter(Boolean).join(', ');
               auditEntries.push({
                   id: Math.random().toString(36).substr(2, 9),
-                  user: authUser,
+                  user: compactActor,
                   action: 'Assignment Handoff',
                   details: `Assigned to ${names}`,
                   timestamp: now
@@ -670,25 +820,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               for (const uid of newAssignees) {
                   if (uid !== authUser.id) {
                       createNotification(uid, 'assignment', `Assigned you to: ${oldTask.title}`, { taskId: id, projectId: oldTask.projectId, taskTitle: oldTask.title, link: `view=project&id=${oldTask.projectId}&taskId=${id}` });
-                      
-                      // External Notification
                       notifyUserExternally(uid, `🎯 **New Assignment: ${oldTask.title}**\n\nYou have been assigned to this task by ${authUser.name}.\n\n*Project: ${projects.find(p => p.id === oldTask.projectId)?.name || 'Unknown'}*`, 'assignments');
                   }
               }
           }
       }
 
+      // Cap auditTrail at MAX_AUDIT_ENTRIES with compact user snapshots to prevent 1 MiB document bloat
+      const cappedAuditTrail = auditEntries.length > 0
+          ? [...(oldTask.auditTrail || []), ...auditEntries].slice(-MAX_AUDIT_ENTRIES)
+          : undefined;
+
       const finalUpdates = scrubAndConvert({ 
-          ...updates, 
+          ...nextUpdates, 
           updatedAt: serverTimestamp(),
-          auditTrail: auditEntries.length > 0 ? arrayUnion(...auditEntries) : undefined
+          ...(cappedAuditTrail ? { auditTrail: cappedAuditTrail } : {}),
       });
 
-      // Remove undefined keys so they don't overwrite in Firestore if not intended
-      if (finalUpdates.auditTrail === undefined) delete finalUpdates.auditTrail;
-
       await updateDoc(doc(db, 'tasks', id), finalUpdates); 
-  }, [authUser, projects, allUsers, notifyUserExternally, triggerTeamAlert, createNotification]);
+  }, [authUser, projects, templates, allUsers, notifyUserExternally, triggerTeamAlert, createNotification, addToast]);
 
   const requestReview = useCallback(async (taskId: string, reviewerId?: string) => {
     if (!authUser) return;
@@ -932,19 +1082,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return snapshot.docs.map(d => scrubAndConvert({ id: d.id, ...d.data() }) as FormResponse);
   }, []);
 
-  const createDocument = useCallback(async (t: string, c: string) => { 
-      if (!selectedProject || !authUser) throw new Error("No project selected"); 
-      await addDoc(collection(db, 'documents'), { title: t, content: c, projectId: selectedProject.id, memberIds: selectedProject.memberIds, authorId: authUser.id, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }); 
-  }, [selectedProject, authUser]);
+  const createDocument = useCallback(async (
+      t: string,
+      c: string,
+      options?: { parentId?: string | null; projectId?: string | null; icon?: string }
+  ): Promise<string> => {
+      if (!authUser) throw new Error("Not authenticated");
+      const targetProjectId = options?.projectId !== undefined ? options.projectId : (selectedProject?.id || null);
+      const targetProject = targetProjectId ? projects.find(p => p.id === targetProjectId) : null;
+      const memberIds = targetProject?.memberIds && targetProject.memberIds.length > 0
+          ? targetProject.memberIds
+          : [authUser.id];
 
-  const updateDocument = useCallback((id: string, u: Partial<Document>) => updateDoc(doc(db, 'documents', id), scrubAndConvert(u)), []);
+      const docRef = await addDoc(collection(db, 'documents'), scrubAndConvert({
+          title: t,
+          content: c,
+          projectId: targetProjectId,
+          parentId: options?.parentId || null,
+          icon: options?.icon || null,
+          memberIds,
+          authorId: authUser.id,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+      }));
+      return docRef.id;
+  }, [selectedProject, projects, authUser]);
+
+  const updateDocument = useCallback((id: string, u: Partial<Document>) => updateDoc(doc(db, 'documents', id), scrubAndConvert({ ...u, updatedAt: serverTimestamp() })), []);
   const deleteDocument = useCallback((id: string) => deleteDoc(doc(db, 'documents', id)), []);
   const deleteTask = useCallback((id: string) => deleteDoc(doc(db, 'tasks', id)), []);
 
   const addComment = useCallback(async (taskId: string, text: string) => { 
       if (!authUser) return Promise.reject("Not authenticated"); 
       const task = allTasksRef.current.find(t => t.id === taskId);
-      await updateDoc(doc(db, 'tasks', taskId), { comments: arrayUnion(scrubAndConvert({ id: Date.now().toString(), user: authUser, text, timestamp: new Date() })) }); 
+      await updateDoc(doc(db, 'tasks', taskId), { comments: arrayUnion(scrubAndConvert({ id: Date.now().toString(), user: toCompactUser(authUser), text, timestamp: new Date() })) }); 
       
       const mentionRegex = /@([^ \n]+)/g;
       const matches = text.match(mentionRegex);
@@ -1163,35 +1334,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [templates, allTasks, projects, teams, addToast, triggerTeamAlert]);
 
-  useEffect(() => {
-      if (notifications.length > 0) {
-          const latest = notifications[0];
-          if (!latest.read && latest.id !== lastNotificationId.current) {
-              lastNotificationId.current = latest.id;
-              addToast({
-                  type: 'info',
-                  title: 'New Protocol Transmission',
-                  message: latest.message,
-                  action: {
-                      label: 'View',
-                      onClick: () => {
-                        if (latest.projectId) {
-                            selectProject(latest.projectId, false);
-                            if (latest.taskId) {
-                                fetchTaskById(latest.taskId).then(t => t && viewTask(t));
-                            }
-                        } else if (latest.link) {
-                            const params = new URLSearchParams(latest.link);
-                            const v = params.get('view');
-                            if (v) setActiveView(v);
-                        }
-                      }
-                  }
-              });
-          }
-      }
-  }, [notifications, addToast, selectProject, viewTask, fetchTaskById, setActiveView]);
-
   const addChecklistItem = useCallback(async (text: string) => {
     if (!authUser) return;
     await addDoc(collection(db, 'checklists'), scrubAndConvert({
@@ -1406,7 +1548,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const value = useMemo(() => ({
-    currentUser: authUser, allUsers, projects, selectedProject, teams, selectedTeam, tasks: projectTasks, allTasks, dashboardTasks, googleTasks, teamChatMessages, notifications, templates, availabilityBlocks, idealBlocks, habits, habitLogs, checklist, idealWeekSettings, projectDocuments, forms, activeView, projectSubView, isLoading, isGlobalSearchOpen, viewingTask, viewingLead, viewingFile, isFileViewerOpen, editingTask, isCreatingProject, isCreatingTeam, isCreatingLead, isManagingTeamMembers, isSettingAvailability, editingTemplate, templateToApply, templateToApplyToTask, generatingSubtasksForTask, newTaskData, creatingProjectForTeamId, focusState, selectedTaskIds, tableViewConfig, cardVisibilityConfig, archivedProjects, setActiveView, setProjectSubView, selectProject, selectTeam, createProject, updateProject, deleteProject, archiveProject, restoreProject, createTeam, updateTeam, sendTeamChatMessage, createForm, updateForm, deleteForm, fetchFormResponses, createDocument, updateDocument, deleteDocument, addTask, updateTask, recurTask, deleteTask, bulkUpdateTasks, bulkDeleteTasks, toggleTaskSelection, clearTaskSelection, addComment, 
+    currentUser: authUser, allUsers, projects, selectedProject, teams, selectedTeam, tasks: projectTasks, allTasks, dashboardTasks, googleTasks, teamChatMessages, notifications, templates, availabilityBlocks, idealBlocks, habits, habitLogs, checklist, idealWeekSettings, projectDocuments, allDocuments, forms, activeView, projectSubView, isLoading, isGlobalSearchOpen, viewingTask, viewingLead, viewingFile, isFileViewerOpen, editingTask, isCreatingProject, isCreatingTeam, isCreatingLead, isManagingTeamMembers, isSettingAvailability, editingTemplate, templateToApply, templateToApplyToTask, generatingSubtasksForTask, newTaskData, creatingProjectForTeamId, focusState, selectedTaskIds, tableViewConfig, cardVisibilityConfig, archivedProjects, setActiveView, setProjectSubView, selectProject, selectTeam, createProject, updateProject, deleteProject, archiveProject, restoreProject, createTeam, updateTeam, sendTeamChatMessage, createForm, updateForm, deleteForm, fetchFormResponses, createDocument, updateDocument, deleteDocument, addTask, updateTask, recurTask, deleteTask, bulkUpdateTasks, bulkDeleteTasks, toggleTaskSelection, clearTaskSelection, addComment, 
     addAttachment: async (tid: string, att: Attachment) => {
         const task = allTasks.find(t => t.id === tid);
         await updateDoc(doc(db, 'tasks', tid), { attachments: arrayUnion(scrubAndConvert(att)) });
@@ -1430,13 +1572,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
     },
     deleteTeamFile: async (tid: string, fid: string) => { const team = teams.find(t => t.id === tid); if (team) await updateDoc(doc(db, 'teams', tid), { files: (team.files || []).filter(f => f.id !== fid) }); },
-    addExpenseToTask, deleteExpenseFromTask, toggleClaimOnSlot: async () => { /* logic */ }, copyTaskDateToGoogleCalendar: async () => { /* logic */ },
+    addExpenseToTask, deleteExpenseFromTask,
+    toggleClaimOnSlot: async (taskId: string, roleId: string) => {
+        if (!authUser) return;
+        const task = allTasksRef.current.find(t => t.id === taskId);
+        if (!task?.recruitment?.slots) return;
+        const nextSlots = task.recruitment.slots.map(slot => {
+            if (slot.roleId !== roleId) return slot;
+            const filledBy = slot.filledBy || [];
+            const alreadyClaimed = filledBy.includes(authUser.id);
+            if (alreadyClaimed) {
+                return { ...slot, filledBy: filledBy.filter(id => id !== authUser.id) };
+            }
+            if (filledBy.length >= slot.countNeeded) return slot;
+            return { ...slot, filledBy: [...filledBy, authUser.id] };
+        });
+        await updateDoc(doc(db, 'tasks', taskId), {
+            recruitment: { ...task.recruitment, slots: nextSlots },
+            updatedAt: serverTimestamp(),
+        });
+    },
+    copyTaskDateToGoogleCalendar: async () => { /* requires Calendar event API wiring */ },
     saveTemplate, deleteTemplate, openTemplateModal: (t: Template | 'new') => setEditingTemplate(t), closeTemplateModal: () => setEditingTemplate(null),
     openApplyTemplateModal: (t: Template) => setTemplateToApply(t), closeApplyTemplateModal: () => setTemplateToApply(null), applyTemplate,
     openApplyTemplateToTaskModal: (t: Task) => setTemplateToApplyToTask(t), closeApplyTemplateToTaskModal: () => setTemplateToApplyToTask(null), applyTemplateToTask,
     requestReview,
     sendWeeklySummary,
-    syncWithGoogleCalendar: async () => { /* logic */ },
+    syncWithGoogleCalendar: async () => { /* handled via Google Calendar embed/token */ },
     fetchGoogleTasks,
     generateMissingShareTokens: async () => {
         const batch = writeBatch(db);
@@ -1447,11 +1609,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (!task.isPubliclyShareable || !task.shareToken) {
                 const shareToken = Math.random().toString(36).substr(2, 9);
                 
-                // Update task
                 const taskRef = doc(db, 'tasks', task.id);
                 batch.update(taskRef, { isPubliclyShareable: true, shareToken });
                 
-                // Create public_checklist
                 const checklistRef = doc(db, 'public_checklists', shareToken);
                 batch.set(checklistRef, {
                     taskId: task.id,
@@ -1476,12 +1636,82 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateFocusTime: (timeLeft: number) => setFocusState(prev => ({ ...prev, timeLeft })),
     pauseFocusSession: () => setFocusState(prev => ({ ...prev, isPaused: !prev.isPaused })),
     stopFocusSession: () => setFocusState({ isActive: false, taskId: null, timeLeft: 25 * 60, isPaused: false }),
-    setDashboardLayout: () => { /* logic */ },
-    backupTeamToDrive: async () => { /* logic */ },
-    reorderTasksInColumn: async (statusId: string, taskIds: string[]) => {
+    setDashboardLayout: (layout: string[]) => {
+      try {
+        localStorage.setItem('kwhub_dashboard_layout', JSON.stringify(layout));
+        addToast({ type: 'success', title: 'Dashboard Layout Saved' });
+      } catch { /* ignore storage errors */ }
+    },
+    backupTeamToDrive: async (teamId: string) => {
+      const team = teams.find(t => t.id === teamId);
+      if (!team) {
+        addToast({ type: 'error', title: 'Backup Failed', message: 'Team not found.' });
+        return;
+      }
+      const teamProjects = projects.filter(p => p.teamId === teamId);
+      const teamProjectIds = new Set(teamProjects.map(p => p.id));
+      const teamTasks = allTasksRef.current.filter(t => teamProjectIds.has(t.projectId));
+      const backupJson = backupService.generateTeamBackup(team, teamProjects, teamTasks);
+      const filename = `kwhub-backup-${team.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${new Date().toISOString().split('T')[0]}.json`;
+
+      try {
+        const token = await getValidGoogleToken(true);
+        if (token) {
+          await backupService.uploadToDrive(token, filename, backupJson, team.backupFolderId);
+          addToast({ type: 'success', title: 'Backup Uploaded to Google Drive', message: filename });
+          return;
+        }
+      } catch (err) {
+        console.error('Google Drive backup failed, falling back to local download:', err);
+      }
+
+      // Zero-cost local JSON download fallback if Google Drive isn't connected
+      const blob = new Blob([backupJson], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      addToast({ type: 'info', title: 'Local Backup Downloaded', message: `Saved ${filename} (connect Google Drive for cloud sync).` });
+    },
+    // Fractional indexing: writes only 1 document per Kanban drag instead of rewriting all N tasks in the column
+    reorderTasksInColumn: async (_statusId: string, taskIds: string[], movedTaskId?: string) => {
+      if (taskIds.length === 0) return;
+
+      if (movedTaskId) {
+        const newIdx = taskIds.indexOf(movedTaskId);
+        if (newIdx !== -1) {
+          const orderById = new Map(allTasksRef.current.map(t => [t.id, typeof t.order === 'number' ? t.order : 0]));
+          const prevOrder = newIdx > 0 ? orderById.get(taskIds[newIdx - 1]) : undefined;
+          const nextOrder = newIdx < taskIds.length - 1 ? orderById.get(taskIds[newIdx + 1]) : undefined;
+
+          let newOrder: number | null = null;
+          if (prevOrder !== undefined && nextOrder !== undefined) {
+            if (nextOrder - prevOrder > 0.0001) {
+              newOrder = (prevOrder + nextOrder) / 2;
+            }
+          } else if (prevOrder !== undefined) {
+            newOrder = prevOrder + 1000;
+          } else if (nextOrder !== undefined) {
+            newOrder = nextOrder - 1000;
+          } else {
+            newOrder = 1000;
+          }
+
+          if (newOrder !== null && Number.isFinite(newOrder)) {
+            await updateDoc(doc(db, 'tasks', movedTaskId), { order: newOrder });
+            return;
+          }
+        }
+      }
+
+      // Rare fallback: evenly rebalance column orders with 1000-unit gaps
       const batch = writeBatch(db);
       taskIds.forEach((id, index) => {
-        batch.update(doc(db, 'tasks', id), { order: index });
+        batch.update(doc(db, 'tasks', id), { order: (index + 1) * 1000 });
       });
       await batch.commit();
     },
@@ -1489,7 +1719,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCardVisibilityConfig: (config: { showSubtasks: boolean; showPriority: boolean; showDueDate: boolean; showAssignees: boolean }) => setCardVisibilityConfig(config),
     defaultTableViewConfig: DEFAULT_TABLE_CONFIG,
     updateIdealWeekSettings: async (s: Partial<IdealWeekSettings>) => {
-      setIdealWeekSettings(prev => ({ ...prev, ...s }));
+      setIdealWeekSettings(prev => {
+        const next = { ...prev, ...s };
+        try {
+          localStorage.setItem('kwhub_ideal_week_settings', JSON.stringify(next));
+        } catch { /* ignore storage errors */ }
+        return next;
+      });
     },
     addAvailabilityBlock: async (b: Omit<AvailabilityBlock, 'id'>) => { await addDoc(collection(db, 'availabilityBlocks'), scrubAndConvert({ ...b, createdAt: serverTimestamp() })); },
     deleteAvailabilityBlock: async (id: string) => { await deleteDoc(doc(db, 'availabilityBlocks', id)); },
@@ -1497,7 +1733,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateIdealBlock: async (id: string, u: Partial<IdealBlock>) => { await updateDoc(doc(db, 'ideal_weeks', id), scrubAndConvert(u)); },
     deleteIdealBlock: async (id: string) => { await deleteDoc(doc(db, 'ideal_weeks', id)); },
     sendDailyStandup, triggerDailySummary, triggerTeamAlert, notifyUserExternally, createNotification, sendGoogleChatNotification, addToast
-  }), [authUser, allUsers, projects, selectedProject, teams, selectedTeam, projectTasks, allTasks, dashboardTasks, googleTasks, teamChatMessages, notifications, templates, availabilityBlocks, idealBlocks, habits, habitLogs, checklist, idealWeekSettings, projectDocuments, forms, activeView, projectSubView, isLoading, isGlobalSearchOpen, viewingTask, viewingLead, viewingFile, isFileViewerOpen, editingTask, isCreatingProject, isCreatingTeam, isCreatingLead, isManagingTeamMembers, isSettingAvailability, editingTemplate, templateToApply, templateToApplyToTask, generatingSubtasksForTask, newTaskData, creatingProjectForTeamId, focusState, selectedTaskIds, tableViewConfig, cardVisibilityConfig, archivedProjects, setActiveView, setProjectSubView, selectProject, selectTeam, createProject, updateProject, deleteProject, archiveProject, restoreProject, createTeam, updateTeam, sendTeamChatMessage, createForm, updateForm, deleteForm, fetchFormResponses, createDocument, updateDocument, deleteDocument, addTask, updateTask, deleteTask, bulkUpdateTasks, bulkDeleteTasks, toggleTaskSelection, clearTaskSelection, addComment, addBatchSubtasks, addSubtask, updateSubtask, deleteSubtask, closeModals, closeTaskDetail, closeLeadInfo, editTask, openCreateLeadModal, closeCreateLeadModal, viewTask, viewLead, fetchTaskById, markNotificationsAsRead, clearAllNotifications, openGlobalSearch, closeGlobalSearch, openCreateProjectModal, closeCreateProjectModal, openCreateTeamModal, closeCreateTeamModal, openManageTeamMembersModal, closeManageTeamMembersModal, openSetAvailabilityModal, closeSetAvailabilityModal, updateUserProfile, logHabit, createHabit, addChecklistItem, toggleChecklistItem, removeChecklistItem, clearCompletedChecklistItems, viewFile, closeFileViewer, addExpenseToTask, deleteExpenseFromTask, applyTemplate, applyTemplateToTask, saveTemplate, deleteTemplate, fetchGoogleTasks, requestReview, sendWeeklySummary, recurTask, sendDailyStandup, triggerDailySummary, triggerTeamAlert, notifyUserExternally, createNotification, sendGoogleChatNotification, addToast]);
+  }), [authUser, allUsers, projects, selectedProject, teams, selectedTeam, projectTasks, allTasks, dashboardTasks, googleTasks, teamChatMessages, notifications, templates, availabilityBlocks, idealBlocks, habits, habitLogs, checklist, idealWeekSettings, projectDocuments, allDocuments, forms, activeView, projectSubView, isLoading, isGlobalSearchOpen, viewingTask, viewingLead, viewingFile, isFileViewerOpen, editingTask, isCreatingProject, isCreatingTeam, isCreatingLead, isManagingTeamMembers, isSettingAvailability, editingTemplate, templateToApply, templateToApplyToTask, generatingSubtasksForTask, newTaskData, creatingProjectForTeamId, focusState, selectedTaskIds, tableViewConfig, cardVisibilityConfig, archivedProjects, setActiveView, setProjectSubView, selectProject, selectTeam, createProject, updateProject, deleteProject, archiveProject, restoreProject, createTeam, updateTeam, sendTeamChatMessage, createForm, updateForm, deleteForm, fetchFormResponses, createDocument, updateDocument, deleteDocument, addTask, updateTask, deleteTask, bulkUpdateTasks, bulkDeleteTasks, toggleTaskSelection, clearTaskSelection, addComment, addBatchSubtasks, addSubtask, updateSubtask, deleteSubtask, closeModals, closeTaskDetail, closeLeadInfo, editTask, openCreateLeadModal, closeCreateLeadModal, viewTask, viewLead, fetchTaskById, markNotificationsAsRead, clearAllNotifications, openGlobalSearch, closeGlobalSearch, openCreateProjectModal, closeCreateProjectModal, openCreateTeamModal, closeCreateTeamModal, openManageTeamMembersModal, closeManageTeamMembersModal, openSetAvailabilityModal, closeSetAvailabilityModal, updateUserProfile, logHabit, createHabit, addChecklistItem, toggleChecklistItem, removeChecklistItem, clearCompletedChecklistItems, viewFile, closeFileViewer, addExpenseToTask, deleteExpenseFromTask, applyTemplate, applyTemplateToTask, saveTemplate, deleteTemplate, fetchGoogleTasks, getValidGoogleToken, requestReview, sendWeeklySummary, recurTask, sendDailyStandup, triggerDailySummary, triggerTeamAlert, notifyUserExternally, createNotification, sendGoogleChatNotification, addToast]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };

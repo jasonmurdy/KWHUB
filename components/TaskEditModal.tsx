@@ -369,11 +369,11 @@ const TaskEditModal: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-4 border-t border-outline/30 bg-surface/50 rounded-b-3xl flex justify-end items-center">
+        <div className="p-4 border-t border-outline/25 bg-surface flex justify-end items-center shrink-0">
           <button
             type="submit"
             disabled={isLoading || !formData.title.trim() || !targetProjectId}
-            className="px-6 py-2.5 text-sm font-semibold text-on-primary bg-primary rounded-full hover:bg-primary/90 transition-colors shadow-m3-md shadow-primary/20 disabled:bg-on-surface-variant/50 disabled:cursor-not-allowed"
+            className="w-full sm:w-auto h-12 sm:h-11 px-6 text-sm font-semibold text-on-primary bg-primary rounded-2xl sm:rounded-full hover:bg-primary/90 transition-colors shadow-m3-md disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {isLoading ? 'Creating...' : 'Create Task'}
           </button>

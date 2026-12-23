@@ -91,11 +91,12 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ tasks, mode }) => {
     }
   }, [workflow]);
 
-  // Mobile column tracking for jumping
+  // Accurate mobile column scroll tracking (matches 86vw card + 12px gap)
   const handleScroll = () => {
     if (!scrollContainerRef.current) return;
     const { scrollLeft, clientWidth } = scrollContainerRef.current;
-    const index = Math.round(scrollLeft / clientWidth);
+    const step = clientWidth * 0.86 + 12;
+    const index = Math.max(0, Math.min(workflow.length - 1, Math.round(scrollLeft / step)));
     if (index !== activeColumnIndex) {
         setActiveColumnIndex(index);
     }
@@ -104,8 +105,10 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ tasks, mode }) => {
   const scrollToColumn = (index: number) => {
     if (!scrollContainerRef.current) return;
     const { clientWidth } = scrollContainerRef.current;
+    const step = clientWidth * 0.86 + 12;
+    setActiveColumnIndex(index);
     scrollContainerRef.current.scrollTo({
-      left: index * (clientWidth * 0.88), // Match the mobile width
+      left: index * step,
       behavior: 'smooth'
     });
   };
@@ -186,7 +189,9 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ tasks, mode }) => {
     if (!task) return;
 
     if (task.status !== newStatusId) {
-        await updateTask(task.id, { status: newStatusId, order: Date.now() });
+        const targetColumnTasks = tasksByStatus.get(newStatusId) || [];
+        const maxOrder = targetColumnTasks.reduce((max, t) => Math.max(max, t.order || 0), 0);
+        await updateTask(task.id, { status: newStatusId, order: maxOrder + 1000 });
     } else {
         const currentTasksInColumn = tasksByStatus.get(newStatusId) || [];
         const newOrderedTaskIds = currentTasksInColumn.map(t => t.id);
@@ -200,7 +205,7 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ tasks, mode }) => {
         } else {
             newOrderedTaskIds.push(task.id);
         }
-        await reorderTasksInColumn(newStatusId, newOrderedTaskIds);
+        await reorderTasksInColumn(newStatusId, newOrderedTaskIds, task.id);
     }
   }, [tasks, tasksByStatus, draggedOverTaskId, updateTask, reorderTasksInColumn]);
 
@@ -309,45 +314,63 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ tasks, mode }) => {
 
   return (
     <div className="h-full flex flex-col">
-        {/* Mobile Status Navigator - Lower Z-Index (20) to ensure Header dropdowns (130) overlap correctly */}
-        <div className="flex sm:hidden overflow-x-auto no-scrollbar gap-2 px-4 py-2 border-b border-outline/10 bg-surface/50 backdrop-blur-md sticky top-0 z-[20]">
-            {workflow.map((status, idx) => (
-                <button
-                    key={status.id}
-                    onClick={() => scrollToColumn(idx)}
-                    className={`flex-shrink-0 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest transition-all
-                        ${activeColumnIndex === idx ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-variant/30 text-on-surface-variant'}`}
-                >
-                    {status.name}
-                </button>
-            ))}
+        {/* Mobile Status Pager Pills with Live Task Counts */}
+        <div className="flex sm:hidden overflow-x-auto no-scrollbar gap-2 pb-2.5 pt-0.5 sticky top-0 z-[20]">
+            {workflow.map((status, idx) => {
+                const count = (tasksByStatus.get(status.id) || []).length;
+                const isActive = activeColumnIndex === idx;
+                return (
+                    <button
+                        key={status.id}
+                        onClick={() => scrollToColumn(idx)}
+                        className={`flex-shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all border
+                            ${isActive
+                                ? 'bg-primary text-on-primary border-primary shadow-m3-sm'
+                                : 'bg-surface text-on-surface-variant border-outline/30'}`}
+                    >
+                        <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: isActive ? '#ffffff' : status.color }}
+                        />
+                        <span>{status.name}</span>
+                        <span className={`text-[11px] font-bold px-1.5 py-0.2 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-surface-variant text-on-surface-variant'}`}>
+                            {count}
+                        </span>
+                    </button>
+                );
+            })}
         </div>
 
         <div 
             ref={scrollContainerRef}
             onScroll={handleScroll}
-            className="flex-1 flex gap-4 sm:gap-6 overflow-x-auto pb-4 custom-scrollbar snap-x snap-mandatory sm:snap-none"
+            className="flex-1 flex gap-3 sm:gap-5 overflow-x-auto pb-4 custom-scrollbar snap-x snap-mandatory sm:snap-none"
         >
-            <div className="w-1 sm:hidden flex-shrink-0" /> {/* Padding start */}
             {workflow.map((status) => {
             const columnTasks = tasksByStatus.get(status.id) || [];
             return (
                 <div
                 key={status.id}
-                className={`flex-shrink-0 w-[88vw] sm:w-80 flex flex-col bg-surface-variant/30 rounded-3xl border transition-all duration-200 snap-center sm:snap-align-none ${draggedOverColumnId === status.id ? 'border-primary ring-2 ring-primary/50' : 'border-outline/40'}`}
+                className={`flex-shrink-0 w-[86vw] sm:w-80 flex flex-col bg-surface-variant/60 rounded-2xl sm:rounded-3xl border transition-all duration-150 snap-start sm:snap-align-none ${draggedOverColumnId === status.id ? 'border-primary ring-2 ring-primary/40' : 'border-outline/30'}`}
                 onDragOver={(e) => handleDragOver(e, status.id)}
                 onDrop={(e) => handleDrop(e, status.id)}
                 >
-                <div className="p-4 sm:p-5 flex items-center justify-between border-b border-outline/10 bg-surface-variant/50 rounded-t-3xl backdrop-blur-sm group/header relative z-10">
-                    <div className="flex items-center gap-3">
-                        <span className="w-3 h-3 rounded-full ring-2 ring-offset-1 ring-offset-surface-variant" style={{ backgroundColor: status.color, '--tw-ring-color': status.color } as React.CSSProperties}></span>
-                        <h3 className="font-black text-sm uppercase tracking-widest text-on-surface">{status.name}</h3>
-                        <span className="bg-surface text-on-surface-variant text-[10px] font-bold px-2 py-0.5 rounded-full border border-outline/10">{columnTasks.length}</span>
+                <div className="px-4 py-3.5 flex items-center justify-between border-b border-outline/15 bg-surface/60 rounded-t-2xl sm:rounded-t-3xl backdrop-blur-sm group/header relative z-10">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: status.color }} />
+                        <h3 className="font-bold text-sm text-on-surface truncate">{status.name}</h3>
+                        <span className="bg-surface text-on-surface-variant text-xs font-semibold px-2 py-0.5 rounded-full border border-outline/20">{columnTasks.length}</span>
                     </div>
-                    <button onClick={() => setQuickAddStatus(status.id)} className="p-2 rounded-xl text-on-surface-variant hover:bg-on-surface/5 transition-colors sm:opacity-0 group-hover/header:opacity-100"><PlusIcon className="h-4 w-4" /></button>
+                    <button
+                        onClick={() => setQuickAddStatus(status.id)}
+                        className="w-8 h-8 flex items-center justify-center rounded-xl text-on-surface-variant hover:text-primary hover:bg-primary/10 transition-colors"
+                        aria-label={`Add task to ${status.name}`}
+                    >
+                        <PlusIcon className="h-4 w-4" />
+                    </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-3 space-y-3 custom-scrollbar [scrollbar-gutter:stable]">
+                <div className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-2.5 custom-scrollbar">
                     <AnimatePresence>
                     {columnTasks.map((task) => (
                         <motion.div 
@@ -372,19 +395,27 @@ const KanbanBoard: React.FC<KanbanBoardProps> = ({ tasks, mode }) => {
                             className={`relative transition-opacity ${draggedTask?.id === task.id ? 'opacity-40 grayscale' : ''}`}
                         >
                             {draggedOverTaskId === task.id && draggedTask?.id !== task.id && (
-                                <div className="absolute -top-2 left-0 right-0 h-1 bg-primary rounded-full shadow-[0_0_8px_rgba(var(--color-primary))] z-20 pointer-events-none" />
+                                <div className="absolute -top-1.5 left-0 right-0 h-1 bg-primary rounded-full z-20 pointer-events-none" />
                             )}
                             <TaskCard task={task} isSelected={selectedTaskIds.has(task.id)} onClick={(e) => handleTaskClick(e, task)} />
                         </motion.div>
                     ))}
                     </AnimatePresence>
-                    {quickAddStatus === status.id && <QuickAddInput onAdd={(title) => { handleQuickAdd(title, status.id); setQuickAddStatus(null); }} onCancel={() => setQuickAddStatus(null)} />}
+                    {quickAddStatus === status.id ? (
+                        <QuickAddInput onAdd={(title) => { handleQuickAdd(title, status.id); setQuickAddStatus(null); }} onCancel={() => setQuickAddStatus(null)} />
+                    ) : (
+                        <button
+                            onClick={() => setQuickAddStatus(status.id)}
+                            className="w-full py-2.5 px-3 rounded-xl border border-dashed border-outline/40 text-xs font-semibold text-on-surface-variant hover:text-primary hover:border-primary/40 hover:bg-surface/60 transition-colors flex items-center justify-center gap-1.5"
+                        >
+                            <PlusIcon className="w-4 h-4" /> Add task
+                        </button>
+                    )}
                 </div>
                 </div>
             );
             })}
-            <div className="w-1 sm:hidden flex-shrink-0" /> {/* Padding end */}
-            <div className="w-4 hidden sm:block flex-shrink-0" />
+            <div className="w-2 flex-shrink-0" />
         </div>
     </div>
   );

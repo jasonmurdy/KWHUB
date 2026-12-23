@@ -23,6 +23,7 @@ import SetAvailabilityModal from './SetAvailabilityModal';
 import PublicFormView from './PublicFormView';
 import PublicTaskChecklist from './PublicTaskChecklist';
 import { NotificationListener } from './NotificationListener';
+import ServiceWorkerManager from './ServiceWorkerManager';
 import { AnimatePresence } from 'framer-motion';
 
 const FullScreenSpinner: React.FC<{ message?: string }> = ({ message = "Loading..."}) => (
@@ -53,11 +54,60 @@ const AppContent: React.FC = () => {
     templateToApplyToTask,
     isGlobalSearchOpen, 
     generatingSubtasksForTask,
-    closeGlobalSearch, 
+    openGlobalSearch,
+    closeGlobalSearch,
+    editTask,
+    activeView,
+    setProjectSubView,
     allTasks, 
     projects, 
     allUsers, 
   } = useAppContext();
+
+  // Global keyboard shortcuts (Trello/Linear-style speed, $0 cost)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Cmd/Ctrl + K toggles command palette anywhere
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (isGlobalSearchOpen) closeGlobalSearch();
+        else openGlobalSearch();
+        return;
+      }
+
+      // Skip single-key shortcuts when typing in inputs/textareas/TipTap editor
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isEditable || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        editTask('new');
+        return;
+      }
+
+      if (activeView === 'project') {
+        const subViewMap: Record<string, string> = {
+          '1': 'kanban',
+          '2': 'list',
+          '3': 'gantt',
+          '4': 'table',
+          '5': 'docs',
+        };
+        if (subViewMap[e.key]) {
+          e.preventDefault();
+          setProjectSubView(subViewMap[e.key]);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isGlobalSearchOpen, openGlobalSearch, closeGlobalSearch, editTask, activeView, setProjectSubView]);
   
   if (isLoading) {
     return <FullScreenSpinner message="Loading Projects..." />;
@@ -65,6 +115,7 @@ const AppContent: React.FC = () => {
 
   return (
     <>
+      <ServiceWorkerManager />
       <ToastContainer />
       <Layout>
         <div id="main-content" />

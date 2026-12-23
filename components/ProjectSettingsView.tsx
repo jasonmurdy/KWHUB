@@ -2,12 +2,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAppContext } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
-import type { WorkflowStatus, CustomFieldDefinition, Project } from '../types';
+import type { WorkflowStatus, CustomFieldDefinition, Project, AutomationRule } from '../types';
+import { TaskPriority } from '../types';
 import { 
     GripVerticalIcon, PlusIcon, TrashIcon, 
     ArchiveIcon, SettingsIcon, RefreshCwIcon, 
     WebhookIcon, AlertCircleIcon, TypeIcon,
-    LayoutDashboardIcon
+    LayoutDashboardIcon, BoltIcon
 } from './icons';
 import { PROJECT_COLORS } from '../constants';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'framer-motion';
@@ -63,7 +64,7 @@ const SortableStatusRow: React.FC<SortableStatusRowProps> = ({ status, index, on
 };
 
 const ProjectSettingsView: React.FC = () => {
-  const { selectedProject, updateProject, tasks, deleteProject, archiveProject, teams, setActiveView } = useAppContext();
+  const { selectedProject, updateProject, tasks, deleteProject, archiveProject, teams, templates, allUsers, setActiveView } = useAppContext();
   const { addToast } = useToast();
   
   // Local Form State
@@ -74,6 +75,7 @@ const ProjectSettingsView: React.FC = () => {
   const [teamId, setTeamId] = useState('');
   const [projectColor, setProjectColor] = useState('');
   const [customFields, setCustomFields] = useState<CustomFieldDefinition[]>([]);
+  const [automationRules, setAutomationRules] = useState<AutomationRule[]>([]);
   const [isVendorMgmtEnabled, setIsVendorMgmtEnabled] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
@@ -92,6 +94,7 @@ const ProjectSettingsView: React.FC = () => {
       setTeamId(selectedProject.teamId || '');
       setProjectColor(selectedProject.color || PROJECT_COLORS[0]);
       setCustomFields(selectedProject.customFields?.map(f => ({ ...f, options: f.options ? [...f.options] : undefined })) || []);
+      setAutomationRules(selectedProject.automationRules?.map(r => ({ ...r, actions: { ...r.actions } })) || []);
       setIsVendorMgmtEnabled(!!selectedProject.settings?.enableVendorManagement);
       setHasChanges(false);
     }
@@ -149,6 +152,23 @@ const ProjectSettingsView: React.FC = () => {
       setHasChanges(true);
   };
 
+  const handleAddAutomationRule = () => {
+      const newRule: AutomationRule = {
+          id: `rule-${Date.now()}`,
+          name: 'Auto-Handoff Rule',
+          enabled: true,
+          triggerStatusId: workflow[1]?.id || workflow[0]?.id || '',
+          actions: {},
+      };
+      setAutomationRules([...automationRules, newRule]);
+      setHasChanges(true);
+  };
+
+  const updateAutomationRule = (id: string, updates: Partial<AutomationRule>) => {
+      setAutomationRules(automationRules.map(r => r.id === id ? { ...r, ...updates } : r));
+      setHasChanges(true);
+  };
+
   const handleSaveChanges = async () => {
     if (!selectedProject) return;
     setIsSaving(true);
@@ -157,9 +177,10 @@ const ProjectSettingsView: React.FC = () => {
           name: projectName,
           description: projectDescription,
           workflow,
-          teamId: teamId || null,
+          teamId: teamId || undefined,
           color: projectColor,
           customFields,
+          automationRules,
           settings: { enableVendorManagement: isVendorMgmtEnabled },
           integrations: {
               ...selectedProject.integrations,
@@ -372,6 +393,123 @@ const ProjectSettingsView: React.FC = () => {
                         ))}
                         {customFields.length === 0 && (
                             <p className="text-center py-8 text-on-surface-variant/30 text-[10px] font-black uppercase tracking-widest">No custom data defined</p>
+                        )}
+                    </div>
+                </section>
+
+                {/* Board Automation Rules ("Butler"-lite, $0 client-side execution) */}
+                <section className="bg-surface p-8 rounded-[2.5rem] shadow-m3-sm border border-outline/30">
+                    <div className="flex justify-between items-center mb-6">
+                        <div>
+                            <h2 className="text-xl font-black text-on-surface uppercase tracking-tight flex items-center gap-3">
+                                <BoltIcon className="w-5 h-5 text-primary" /> Board Automations
+                            </h2>
+                            <p className="text-xs text-on-surface-variant/60 mt-1">
+                                Automatically assign members, inject checklists, or adjust due dates &amp; priority when a task enters a phase.
+                            </p>
+                        </div>
+                        <button
+                            onClick={handleAddAutomationRule}
+                            className="flex items-center gap-2 px-4 py-2 bg-surface-variant/50 hover:bg-primary/10 text-primary border border-outline/10 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all shrink-0"
+                        >
+                            <PlusIcon className="h-4 w-4" /> Add Rule
+                        </button>
+                    </div>
+                    <div className="space-y-4">
+                        {automationRules.map(rule => (
+                            <div key={rule.id} className="p-5 rounded-2xl border border-outline/15 bg-surface-variant/10 space-y-4">
+                                <div className="flex items-center gap-3">
+                                    <input
+                                        type="checkbox"
+                                        checked={rule.enabled}
+                                        onChange={e => updateAutomationRule(rule.id, { enabled: e.target.checked })}
+                                        className="h-4 w-4 rounded text-primary"
+                                        title="Enable/Disable Rule"
+                                    />
+                                    <input
+                                        type="text"
+                                        value={rule.name}
+                                        onChange={e => updateAutomationRule(rule.id, { name: e.target.value })}
+                                        placeholder="Rule Name (e.g. Under Contract Checklist)"
+                                        className="flex-1 text-sm font-black bg-transparent border-b border-outline/20 focus:border-primary focus:outline-none py-1"
+                                    />
+                                    <button
+                                        onClick={() => handleFieldChange(setAutomationRules, automationRules.filter(r => r.id !== rule.id))}
+                                        className="p-2 text-on-surface-variant/40 hover:text-danger rounded-xl"
+                                    >
+                                        <TrashIcon className="w-4 h-4" />
+                                    </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                    <div>
+                                        <label className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant/60 block mb-1">When moved to phase</label>
+                                        <select
+                                            value={rule.triggerStatusId}
+                                            onChange={e => updateAutomationRule(rule.id, { triggerStatusId: e.target.value })}
+                                            className="w-full bg-surface border border-outline/20 rounded-xl px-3 py-2 font-bold outline-none"
+                                        >
+                                            {workflow.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant/60 block mb-1">Set Priority</label>
+                                        <select
+                                            value={rule.actions.setPriority || ''}
+                                            onChange={e => updateAutomationRule(rule.id, { actions: { ...rule.actions, setPriority: (e.target.value || undefined) as TaskPriority | undefined } })}
+                                            className="w-full bg-surface border border-outline/20 rounded-xl px-3 py-2 font-bold outline-none"
+                                        >
+                                            <option value="">No Change</option>
+                                            <option value={TaskPriority.HIGH}>High</option>
+                                            <option value={TaskPriority.MEDIUM}>Medium</option>
+                                            <option value={TaskPriority.LOW}>Low</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant/60 block mb-1">Auto-Assign Member</label>
+                                        <select
+                                            value={rule.actions.assignUserId || ''}
+                                            onChange={e => updateAutomationRule(rule.id, { actions: { ...rule.actions, assignUserId: e.target.value || undefined } })}
+                                            className="w-full bg-surface border border-outline/20 rounded-xl px-3 py-2 font-bold outline-none"
+                                        >
+                                            <option value="">No Change</option>
+                                            {allUsers
+                                                .filter(u => (selectedProject.memberIds || []).includes(u.id))
+                                                .map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant/60 block mb-1">Inject Checklist Template</label>
+                                        <select
+                                            value={rule.actions.applyTemplateId || ''}
+                                            onChange={e => updateAutomationRule(rule.id, { actions: { ...rule.actions, applyTemplateId: e.target.value || undefined } })}
+                                            className="w-full bg-surface border border-outline/20 rounded-xl px-3 py-2 font-bold outline-none"
+                                        >
+                                            <option value="">None</option>
+                                            {templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                                        </select>
+                                    </div>
+                                    <div className="sm:col-span-2">
+                                        <label className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant/60 block mb-1">Set Due Date (+N days from move, leave blank for no change)</label>
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            value={rule.actions.dueInDays ?? ''}
+                                            onChange={e => {
+                                                const val = e.target.value === '' ? undefined : Math.max(0, Number(e.target.value));
+                                                updateAutomationRule(rule.id, { actions: { ...rule.actions, dueInDays: val } });
+                                            }}
+                                            placeholder="e.g. 7"
+                                            className="w-full sm:w-40 bg-surface border border-outline/20 rounded-xl px-3 py-2 font-bold outline-none"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        ))}
+                        {automationRules.length === 0 && (
+                            <p className="text-center py-8 text-on-surface-variant/30 text-[10px] font-black uppercase tracking-widest">
+                                No automation rules yet — add one to automate stage handoffs
+                            </p>
                         )}
                     </div>
                 </section>

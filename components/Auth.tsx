@@ -85,67 +85,69 @@ const Auth: React.FC = () => {
   };
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-background p-4">
+    <div className="flex items-center justify-center min-h-[100dvh] bg-background px-4 py-8 safe-area-top safe-area-bottom">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-            <KWHubLogoFull className="w-48 h-auto mx-auto" />
-            <p className="text-on-surface-variant mt-2">Welcome! Please log in to continue.</p>
+        <div className="text-center mb-6 sm:mb-8">
+            <KWHubLogoFull className="w-40 sm:w-48 h-auto mx-auto" />
+            <p className="text-sm text-on-surface-variant mt-2">Sign in to your mobile workspace</p>
         </div>
-        <div className="bg-surface p-8 rounded-2xl shadow-m3-md border border-outline/30">
+        <div className="bg-surface p-6 sm:p-8 rounded-3xl shadow-m3-md border border-outline/30">
           <div className="space-y-4">
               <button
                 onClick={handleGoogleSignIn}
                 disabled={isLoading}
-                className="w-full flex justify-center items-center gap-3 py-2.5 px-4 border border-outline rounded-full text-sm font-medium text-primary bg-surface hover:bg-primary/5 transition-all disabled:opacity-50"
+                className="w-full h-12 flex justify-center items-center gap-3 px-4 border border-outline/50 rounded-2xl text-sm font-semibold text-on-surface bg-surface hover:bg-surface-variant transition-colors disabled:opacity-50"
               >
                   <GoogleIcon />
-                  Sign in with Google
+                  Continue with Google
               </button>
 
               <div className="relative">
                   <div className="absolute inset-0 flex items-center">
-                      <div className="w-full border-t border-outline/50" />
+                      <div className="w-full border-t border-outline/30" />
                   </div>
-                  <div className="relative flex justify-center text-sm">
-                      <span className="px-2 bg-surface text-on-surface-variant">Or continue with</span>
+                  <div className="relative flex justify-center text-xs">
+                      <span className="px-3 bg-surface text-on-surface-variant">or sign in with email</span>
                   </div>
               </div>
           </div>
-          <form onSubmit={handleSubmit} className="mt-4 space-y-6">
+          <form onSubmit={handleSubmit} className="mt-4 space-y-4">
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-on-surface-variant">Email address</label>
+              <label htmlFor="email" className="block text-xs font-semibold text-on-surface-variant mb-1.5">Email address</label>
               <input
                 id="email"
                 type="email"
                 required
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="mt-1 block w-full px-3 py-2 bg-surface-variant/70 border border-outline/50 rounded-lg text-sm shadow-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                className="block w-full h-12 px-4 bg-surface-variant border border-outline/35 rounded-2xl text-sm text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
             </div>
             <div>
-              <label htmlFor="password"className="block text-sm font-medium text-on-surface-variant">Password</label>
+              <label htmlFor="password" className="block text-xs font-semibold text-on-surface-variant mb-1.5">Password</label>
               <input
                 id="password"
                 type="password"
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="mt-1 block w-full px-3 py-2 bg-surface-variant/70 border border-outline/50 rounded-lg text-sm shadow-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                className="block w-full h-12 px-4 bg-surface-variant border border-outline/35 rounded-2xl text-sm text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
             </div>
             {error && (
-                <div className="text-sm p-4 rounded-xl bg-danger/5 text-danger border border-danger/20 shadow-sm">
+                <div className="text-sm p-3.5 rounded-2xl bg-danger/10 text-danger border border-danger/20">
                     {error}
                 </div>
             )}
-            <div>
+            <div className="pt-1">
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-full shadow-m3-sm text-sm font-medium text-on-primary bg-primary hover:bg-primary/90 transition-all disabled:bg-on-surface-variant/50"
+                className="w-full h-12 flex items-center justify-center px-4 rounded-2xl shadow-m3-sm text-sm font-semibold text-on-primary bg-primary hover:bg-primary/90 transition-colors disabled:opacity-40"
               >
-                {isLoading ? 'Processing...' : 'Log In'}
+                {isLoading ? 'Signing in...' : 'Sign In'}
               </button>
             </div>
           </form>

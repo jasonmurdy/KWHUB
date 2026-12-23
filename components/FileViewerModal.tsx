@@ -100,6 +100,13 @@ const FileViewerModal: React.FC = () => {
   const [windowState, setWindowState] = useState<WindowState>('normal');
   const [showSidebar, setShowSidebar] = useState(false);
   const [isContainerActive, setIsContainerActive] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 768 : false));
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   
   const handleClose = useCallback(() => {
       closeFileViewer();
@@ -108,19 +115,17 @@ const FileViewerModal: React.FC = () => {
   useEffect(() => {
     if (isFileViewerOpen) {
         setIsContainerActive(true);
-        if (windowState === 'maximized') {
+        if (windowState === 'maximized' || isMobile) {
             document.body.style.overflow = 'hidden';
         } else {
-            // BUG FIX: Reset overflow if not maximized, even if open
             document.body.style.overflow = '';
         }
     } else {
         document.body.style.overflow = '';
-        // Wait for exit animation to finish before collapsing container
-        const timer = setTimeout(() => setIsContainerActive(false), 600);
+        const timer = setTimeout(() => setIsContainerActive(false), 450);
         return () => clearTimeout(timer);
     }
-  }, [isFileViewerOpen, windowState]);
+  }, [isFileViewerOpen, windowState, isMobile]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -130,11 +135,9 @@ const FileViewerModal: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleClose, isFileViewerOpen]);
 
-  // Determine active state for Framer Motion. 
-  const activeVariant = !isFileViewerOpen ? 'hidden' : windowState;
+  // On mobile (< 768px), always open full-screen so Knowledge Vault docs & previews are legible
+  const activeVariant = !isFileViewerOpen ? 'hidden' : isMobile ? 'maximized' : windowState;
 
-  // Render nothing only if a file has NEVER been selected.
-  // Once selected, we stay mounted to preserve state.
   if (!file) return null;
 
   const project = projects.find(p => p.id === file.projectId);
@@ -161,44 +164,41 @@ const FileViewerModal: React.FC = () => {
   const toggleMinimize = () => setWindowState(curr => curr === 'minimized' ? 'normal' : 'minimized');
 
   return (
-    // Outer container: Controlled visibility to prevent blocking clicks when "closed"
     <div 
         className={`fixed z-[250] pointer-events-none flex flex-col justify-end items-end overflow-hidden transition-all duration-0
             ${isContainerActive ? 'inset-0' : 'bottom-0 right-0 w-0 h-0 invisible'}
         `}
     >
       
-      {/* Immersive backdrop only when focused in full screen */}
       <AnimatePresence>
-        {isFileViewerOpen && windowState === 'maximized' && (
+        {isFileViewerOpen && activeVariant === 'maximized' && (
             <motion.div 
                 initial={{ opacity: 0 }} 
                 animate={{ opacity: 1 }} 
-                exit={{ opacity: 0, pointerEvents: 'none' }} // BUG FIX: Add pointerEvents: 'none'
-                className="absolute inset-0 bg-black/70 backdrop-blur-md pointer-events-auto"
-                onClick={() => setWindowState('normal')}
+                exit={{ opacity: 0, pointerEvents: 'none' }}
+                className="absolute inset-0 bg-black/60 backdrop-blur-sm pointer-events-auto"
+                onClick={() => !isMobile && setWindowState('normal')}
             />
         )}
       </AnimatePresence>
 
       <motion.div
-        className={`bg-surface shadow-2xl border border-outline/40 overflow-hidden flex flex-col relative
+        className={`bg-surface shadow-2xl border border-outline/40 overflow-hidden flex flex-col relative safe-area-top safe-area-bottom
             ${activeVariant === 'normal' ? 'mr-6 mb-6' : ''}
             ${isFileViewerOpen ? 'pointer-events-auto' : 'pointer-events-none'}
         `}
         variants={windowVariants}
         initial="hidden"
         animate={activeVariant}
-        drag={activeVariant === 'normal'}
+        drag={!isMobile && activeVariant === 'normal'}
         dragMomentum={false}
       >
-        {/* Simplified Header for better UX */}
         <div 
-            className="flex items-center justify-between px-5 py-4 bg-surface-variant/90 backdrop-blur-2xl border-b border-outline/10 cursor-grab active:cursor-grabbing shrink-0"
-            onDoubleClick={toggleMaximize}
+            className="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-4 bg-surface-variant/90 backdrop-blur-xl border-b border-outline/20 md:cursor-grab md:active:cursor-grabbing shrink-0"
+            onDoubleClick={() => !isMobile && toggleMaximize()}
         >
-            <div className="flex items-center gap-4 min-w-0">
-                <div className="flex gap-2 group mr-1">
+            <div className="flex items-center gap-3 min-w-0">
+                <div className="hidden md:flex gap-2 group mr-1">
                     <button onClick={handleClose} className="w-3.5 h-3.5 rounded-full bg-red-500 hover:bg-red-600 transition-colors shadow-sm" title="Close Viewer" />
                     <button onClick={toggleMinimize} className="w-3.5 h-3.5 rounded-full bg-yellow-500 hover:bg-yellow-600 transition-colors shadow-sm" title="Minimize Viewer" />
                     <button onClick={toggleMaximize} className="w-3.5 h-3.5 rounded-full bg-green-500 hover:bg-green-600 transition-colors shadow-sm" title="Fullscreen" />

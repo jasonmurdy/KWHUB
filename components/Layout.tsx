@@ -117,7 +117,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   };
 
   return (
-    <div className="flex h-screen bg-background overflow-hidden relative">
+    <div className="flex h-[100dvh] bg-background overflow-hidden relative">
       <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
       
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
@@ -127,14 +127,14 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           onAuxTabChange={setActiveAuxTab}
         />
         
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 relative custom-scrollbar pb-[100px] lg:pb-8">
+        <main className="flex-1 overflow-y-auto px-3.5 py-3 sm:p-6 lg:p-8 relative custom-scrollbar pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-8">
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.div
               key={activeView}
-              initial={{ opacity: 0, y: 10 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.15 }, pointerEvents: 'none' }} 
-              transition={{ duration: 0.25, ease: "easeOut" }}
+              exit={{ opacity: 0, transition: { duration: 0.12 }, pointerEvents: 'none' }} 
+              transition={{ duration: 0.2, ease: "easeOut" }}
               className="h-full"
             >
               {renderView()}
